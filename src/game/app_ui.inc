@@ -1,46 +1,20 @@
-/* Enjoer Plague — landscape strategy in the style of Plague Inc.
- * Infect the world, evolve the pathogen, stop the cure. Landscape orientation. */
+/* Enjoer interface — clean UI, landscape orientation, monochrome grays with colored accents. */
+/* No Plague Inc copy. Background mode is an Android permission, not a button. */
+
 #include <stdlib.h>
+#include <math.h>
 
-/* ---- Screens ------------------------------------------------------------ */
-enum { SCR_MAP, SCR_DISEASE, SCR_GAME_OVER, SCR_BACKGROUND };
+/* ---- Tabs --------------------------------------------------------------- */
+enum { TAB_PING, TAB_SPEED };
 
-/* ---- Game speed --------------------------------------------------------- */
-enum { SPEED_PAUSED, SPEED_NORMAL, SPEED_FAST, SPEED_ULTRA };
+static int app_tab;
+static float app_scroll, app_scroll_vel, app_down_y, app_down_scroll;
+static int app_scrolling;
 
-/* ---- World regions ------------------------------------------------------ */
-enum {
-    REG_NORTH_AMERICA, REG_SOUTH_AMERICA, REG_EUROPE, REG_RUSSIA, REG_CHINA,
-    REG_INDIA, REG_MIDDLE_EAST, REG_NORTH_AFRICA, REG_SOUTHERN_AFRICA, REG_CENTRAL_ASIA,
-    REG_SOUTHEAST_ASIA, REG_JAPAN, REG_INDONESIA, REG_AUSTRALIA, REG_GREENLAND,
-    REG_ICELAND, REG_MADAGASCAR, REG_NEW_ZEALAND, REG_CARIBBEAN, REG_SOUTH_AFRICA,
-    REG_CENTRAL_AMERICA, REG_ARABIAN_PENINSULA, REG_REGIONS
-};
-
-/* ---- Game state --------------------------------------------------------- */
-static int game_screen, game_speed, game_paused;
-static int game_running, game_won, game_lost;
-static int game_day, game_month, game_year;
-static float game_time_acc;
-static float game_dna;
-static float game_infected, game_dead;
-static float game_cure;
-static float game_infectivity, game_severity, game_lethality;
-static int game_region_infected[REG_REGIONS];
-static int game_region_pop[REG_REGIONS];
-static float game_region_infection[REG_REGIONS];
-static int game_region_border_closed[REG_REGIONS];
-static int game_region_discovered[REG_REGIONS];
-
-static int game_symptom_owned[16];
-static int game_selected_symptom;
-
-/* ---- Background / privacy panel (game simulation, not real system) ------ */
-static int game_bg_mode;               /* фоновый режим включен/выключен */
-static int game_privacy_mode;          /* панель приватности (игровая симуляция) */
-static float game_phone_temp;          /* симулированная температура телефона */
-static float game_phone_battery;       /* заряд телефона (игра) */
-static int game_bg_anim;
+static float app_ping, app_ping_target, app_ping_time;
+static float app_speed, app_speed_target, app_speed_time;
+static float app_chart[120];
+static int app_chart_n;
 
 /* Virtual coordinate space is always landscape 1920x1080. */
 static float vw = 1920.0f, vh = 1080.0f;
@@ -51,25 +25,15 @@ static float to_sx(float vx) { return vx * (float)screen_w / vw; }
 static float to_sy(float vy) { return vy * (float)screen_h / vh; }
 static float app_scale(void) { return fmaxf(0.1f, fminf(screen_w / 1920.0f, screen_h / 1080.0f)); }
 
-/* ---- Colors: dark surface, purple accent, red/green --------------------- */
+/* ---- Colors: monochrome grays (R=G=B) + colored accents ----------------- */
 static uint32_t app_gray(unsigned v) { return 0xff000000u | v | (v << 8) | (v << 16); }
-static uint32_t app_mix(uint32_t a, uint32_t b, float t) {
-    unsigned r = (unsigned)(((a >> 16) & 255) * (1 - t) + ((b >> 16) & 255) * t + 0.5f);
-    unsigned g = (unsigned)(((a >> 8) & 255) * (1 - t) + ((b >> 8) & 255) * t + 0.5f);
-    unsigned bl = (unsigned)((a & 255) * (1 - t) + (b & 255) * t + 0.5f);
-    return 0xff000000u | (r << 16) | (g << 8) | bl;
-}
-static uint32_t app_surface(void) { return app_gray(18); }      /* dark background */
-static uint32_t app_panel(void) { return app_gray(28); }         /* dark panels */
-static uint32_t app_card(void) { return app_gray(38); }
-static uint32_t app_fg(void) { return app_gray(240); }           /* light text */
-static uint32_t app_muted(void) { return app_gray(150); }
-static uint32_t app_primary(void) { return 0xff6750a4u; }        /* purple */
+static uint32_t app_surface(void) { return app_gray(245); }   /* light background */
+static uint32_t app_panel(void) { return app_gray(230); }     /* panels */
+static uint32_t app_card(void) { return app_gray(210); }      /* cards */
+static uint32_t app_fg(void) { return app_gray(30); }         /* dark text */
+static uint32_t app_muted(void) { return app_gray(120); }     /* muted text */
+static uint32_t app_primary(void) { return 0xff6750a4u; }     /* purple accent */
 static uint32_t app_onprimary(void) { return 0xffffffffu; }
-static uint32_t app_infect(void) { return 0xffff3b30u; }         /* red */
-static uint32_t app_cure_color(void) { return 0xff34c759u; }     /* green */
-static uint32_t app_dna_color(void) { return 0xffd0bcffu; }      /* light purple */
-static uint32_t app_warn_color(void) { return 0xffffa500u; }     /* orange */
 
 /* ---- Drawing helpers ---------------------------------------------------- */
 static void app_text(float x, float y, const char *str, float size, uint32_t c) {
@@ -83,503 +47,170 @@ static void app_rect(float x, float y, float w, float h, float r, uint32_t c) {
     float s = app_scale();
     roundrect(to_sx(x), to_sy(y), to_sx(w), to_sy(h), r * s, c);
 }
-static void app_circle(float x, float y, float r, uint32_t c) {
-    float s = app_scale();
-    circle(to_sx(x), to_sy(y), r * s, c);
-}
-static void app_line(float x1, float y1, float x2, float y2, float th, uint32_t c) {
-    float s = app_scale();
-    line(to_sx(x1), to_sy(y1), to_sx(x2), to_sy(y2), th * s, c);
-}
 
-/* ---- Region positions (landscape world map) ----------------------------- */
-static const char *region_names[REG_REGIONS] = {
-    "Сев. Америка", "Юж. Америка", "Европа", "Россия", "Китай",
-    "Индия", "Ближн. Восток", "Сев. Африка", "Юж. Африка", "Центр. Азия",
-    "Юго-Вост. Азия", "Япония", "Индонезия", "Австралия", "Гренландия",
-    "Исландия", "Мадагаскар", "Н. Зеландия", "Карибы", "Юж. Африка",
-    "Центр. Америка", "Аравия"
-};
-static const int region_pop_millions[REG_REGIONS] = {
-    370, 430, 750, 145, 1440, 1400, 300, 250, 60, 280,
-    660, 125, 275, 26, 56, 360, 28, 5, 44, 60,
-    180, 470
-};
-static float region_vx[REG_REGIONS], region_vy[REG_REGIONS], region_vr[REG_REGIONS];
-static int region_connections[REG_REGIONS][REG_REGIONS];
-
-static void region_init_positions(void) {
-    float cx = vw * 0.5f, cy = vh * 0.5f;
-    float rx = vw * 0.38f, ry = vh * 0.40f;
-    region_vx[REG_NORTH_AMERICA] = cx - rx * 1.10f; region_vy[REG_NORTH_AMERICA] = cy - ry * 0.30f; region_vr[REG_NORTH_AMERICA] = 52;
-    region_vx[REG_SOUTH_AMERICA] = cx - rx * 1.10f; region_vy[REG_SOUTH_AMERICA] = cy + ry * 0.35f; region_vr[REG_SOUTH_AMERICA] = 46;
-    region_vx[REG_EUROPE] = cx - rx * 0.20f; region_vy[REG_EUROPE] = cy - ry * 0.50f; region_vr[REG_EUROPE] = 42;
-    region_vx[REG_RUSSIA] = cx + rx * 0.55f; region_vy[REG_RUSSIA] = cy - ry * 0.35f; region_vr[REG_RUSSIA] = 54;
-    region_vx[REG_CHINA] = cx + rx * 0.95f; region_vy[REG_CHINA] = cy - ry * 0.05f; region_vr[REG_CHINA] = 50;
-    region_vx[REG_INDIA] = cx + rx * 0.75f; region_vy[REG_INDIA] = cy + ry * 0.10f; region_vr[REG_INDIA] = 44;
-    region_vx[REG_MIDDLE_EAST] = cx + rx * 0.55f; region_vy[REG_MIDDLE_EAST] = cy + ry * 0.20f; region_vr[REG_MIDDLE_EAST] = 38;
-    region_vx[REG_NORTH_AFRICA] = cx - rx * 0.05f; region_vy[REG_NORTH_AFRICA] = cy + ry * 0.30f; region_vr[REG_NORTH_AFRICA] = 42;
-    region_vx[REG_SOUTHERN_AFRICA] = cx - rx * 0.05f; region_vy[REG_SOUTHERN_AFRICA] = cy + ry * 0.70f; region_vr[REG_SOUTHERN_AFRICA] = 36;
-    region_vx[REG_CENTRAL_ASIA] = cx + rx * 0.55f; region_vy[REG_CENTRAL_ASIA] = cy + ry * 0.0f; region_vr[REG_CENTRAL_ASIA] = 40;
-    region_vx[REG_SOUTHEAST_ASIA] = cx + rx * 1.05f; region_vy[REG_SOUTHEAST_ASIA] = cy + ry * 0.25f; region_vr[REG_SOUTHEAST_ASIA] = 40;
-    region_vx[REG_JAPAN] = cx + rx * 1.15f; region_vy[REG_JAPAN] = cy - ry * 0.15f; region_vr[REG_JAPAN] = 32;
-    region_vx[REG_INDONESIA] = cx + rx * 1.05f; region_vy[REG_INDONESIA] = cy + ry * 0.45f; region_vr[REG_INDONESIA] = 36;
-    region_vx[REG_AUSTRALIA] = cx + rx * 1.25f; region_vy[REG_AUSTRALIA] = cy + ry * 0.60f; region_vr[REG_AUSTRALIA] = 42;
-    region_vx[REG_GREENLAND] = cx - rx * 0.60f; region_vy[REG_GREENLAND] = cy - ry * 0.90f; region_vr[REG_GREENLAND] = 30;
-    region_vx[REG_ICELAND] = cx - rx * 0.40f; region_vy[REG_ICELAND] = cy - ry * 0.55f; region_vr[REG_ICELAND] = 26;
-    region_vx[REG_MADAGASCAR] = cx + rx * 0.25f; region_vy[REG_MADAGASCAR] = cy + ry * 0.80f; region_vr[REG_MADAGASCAR] = 28;
-    region_vx[REG_NEW_ZEALAND] = cx + rx * 1.35f; region_vy[REG_NEW_ZEALAND] = cy + ry * 0.70f; region_vr[REG_NEW_ZEALAND] = 28;
-    region_vx[REG_CARIBBEAN] = cx - rx * 1.00f; region_vy[REG_CARIBBEAN] = cy - ry * 0.05f; region_vr[REG_CARIBBEAN] = 30;
-    region_vx[REG_CENTRAL_AMERICA] = cx - rx * 1.03f; region_vy[REG_CENTRAL_AMERICA] = cy - ry * 0.20f; region_vr[REG_CENTRAL_AMERICA] = 30;
-    region_vx[REG_ARABIAN_PENINSULA] = cx + rx * 0.65f; region_vy[REG_ARABIAN_PENINSULA] = cy + ry * 0.28f; region_vr[REG_ARABIAN_PENINSULA] = 36;
-
-    for (int i = 0; i < REG_REGIONS; i++)
-        for (int j = 0; j < REG_REGIONS; j++)
-            region_connections[i][j] = 0;
-    region_connections[REG_NORTH_AMERICA][REG_SOUTH_AMERICA] = 1;
-    region_connections[REG_NORTH_AMERICA][REG_EUROPE] = 1;
-    region_connections[REG_NORTH_AMERICA][REG_CARIBBEAN] = 1;
-    region_connections[REG_NORTH_AMERICA][REG_CENTRAL_AMERICA] = 1;
-    region_connections[REG_SOUTH_AMERICA][REG_NORTH_AMERICA] = 1;
-    region_connections[REG_SOUTH_AMERICA][REG_EUROPE] = 1;
-    region_connections[REG_SOUTH_AMERICA][REG_SOUTHERN_AFRICA] = 1;
-    region_connections[REG_CARIBBEAN][REG_NORTH_AMERICA] = 1;
-    region_connections[REG_CARIBBEAN][REG_SOUTHERN_AFRICA] = 1;
-    region_connections[REG_CENTRAL_AMERICA][REG_NORTH_AMERICA] = 1;
-    region_connections[REG_CENTRAL_AMERICA][REG_SOUTH_AMERICA] = 1;
-    region_connections[REG_EUROPE][REG_NORTH_AMERICA] = 1;
-    region_connections[REG_EUROPE][REG_SOUTH_AMERICA] = 1;
-    region_connections[REG_EUROPE][REG_RUSSIA] = 1;
-    region_connections[REG_EUROPE][REG_NORTH_AFRICA] = 1;
-    region_connections[REG_EUROPE][REG_MIDDLE_EAST] = 1;
-    region_connections[REG_EUROPE][REG_ICELAND] = 1;
-    region_connections[REG_EUROPE][REG_GREENLAND] = 1;
-    region_connections[REG_RUSSIA][REG_EUROPE] = 1;
-    region_connections[REG_RUSSIA][REG_CHINA] = 1;
-    region_connections[REG_RUSSIA][REG_CENTRAL_ASIA] = 1;
-    region_connections[REG_RUSSIA][REG_INDIA] = 1;
-    region_connections[REG_RUSSIA][REG_JAPAN] = 1;
-    region_connections[REG_CHINA][REG_RUSSIA] = 1;
-    region_connections[REG_CHINA][REG_INDIA] = 1;
-    region_connections[REG_CHINA][REG_SOUTHEAST_ASIA] = 1;
-    region_connections[REG_CHINA][REG_JAPAN] = 1;
-    region_connections[REG_CHINA][REG_INDONESIA] = 1;
-    region_connections[REG_INDIA][REG_CHINA] = 1;
-    region_connections[REG_INDIA][REG_RUSSIA] = 1;
-    region_connections[REG_INDIA][REG_MIDDLE_EAST] = 1;
-    region_connections[REG_INDIA][REG_SOUTHEAST_ASIA] = 1;
-    region_connections[REG_MIDDLE_EAST][REG_INDIA] = 1;
-    region_connections[REG_MIDDLE_EAST][REG_EUROPE] = 1;
-    region_connections[REG_MIDDLE_EAST][REG_NORTH_AFRICA] = 1;
-    region_connections[REG_MIDDLE_EAST][REG_ARABIAN_PENINSULA] = 1;
-    region_connections[REG_ARABIAN_PENINSULA][REG_MIDDLE_EAST] = 1;
-    region_connections[REG_ARABIAN_PENINSULA][REG_NORTH_AFRICA] = 1;
-    region_connections[REG_NORTH_AFRICA][REG_EUROPE] = 1;
-    region_connections[REG_NORTH_AFRICA][REG_MIDDLE_EAST] = 1;
-    region_connections[REG_NORTH_AFRICA][REG_SOUTHERN_AFRICA] = 1;
-    region_connections[REG_SOUTHERN_AFRICA][REG_NORTH_AFRICA] = 1;
-    region_connections[REG_SOUTHERN_AFRICA][REG_MADAGASCAR] = 1;
-    region_connections[REG_CENTRAL_ASIA][REG_RUSSIA] = 1;
-    region_connections[REG_CENTRAL_ASIA][REG_CHINA] = 1;
-    region_connections[REG_CENTRAL_ASIA][REG_INDIA] = 1;
-    region_connections[REG_CENTRAL_ASIA][REG_MIDDLE_EAST] = 1;
-    region_connections[REG_SOUTHEAST_ASIA][REG_CHINA] = 1;
-    region_connections[REG_SOUTHEAST_ASIA][REG_INDIA] = 1;
-    region_connections[REG_SOUTHEAST_ASIA][REG_INDONESIA] = 1;
-    region_connections[REG_SOUTHEAST_ASIA][REG_AUSTRALIA] = 1;
-    region_connections[REG_JAPAN][REG_CHINA] = 1;
-    region_connections[REG_JAPAN][REG_RUSSIA] = 1;
-    region_connections[REG_INDONESIA][REG_CHINA] = 1;
-    region_connections[REG_INDONESIA][REG_SOUTHEAST_ASIA] = 1;
-    region_connections[REG_INDONESIA][REG_AUSTRALIA] = 1;
-    region_connections[REG_AUSTRALIA][REG_SOUTHEAST_ASIA] = 1;
-    region_connections[REG_AUSTRALIA][REG_NEW_ZEALAND] = 1;
-    region_connections[REG_AUSTRALIA][REG_INDONESIA] = 1;
-    region_connections[REG_NEW_ZEALAND][REG_AUSTRALIA] = 1;
-    region_connections[REG_NEW_ZEALAND][REG_SOUTHERN_AFRICA] = 1;
-    region_connections[REG_GREENLAND][REG_EUROPE] = 1;
-    region_connections[REG_GREENLAND][REG_ICELAND] = 1;
-    region_connections[REG_GREENLAND][REG_NORTH_AMERICA] = 1;
-    region_connections[REG_ICELAND][REG_EUROPE] = 1;
-    region_connections[REG_ICELAND][REG_GREENLAND] = 1;
-    region_connections[REG_ICELAND][REG_NORTH_AMERICA] = 1;
-    region_connections[REG_MADAGASCAR][REG_SOUTHERN_AFRICA] = 1;
-    region_connections[REG_CARIBBEAN][REG_NORTH_AMERICA] = 1;
-    region_connections[REG_CARIBBEAN][REG_SOUTHERN_AFRICA] = 1;
-    for (int i = 0; i < REG_REGIONS; i++)
-        for (int j = 0; j < REG_REGIONS; j++)
-            if (region_connections[i][j])
-                region_connections[j][i] = 1;
-}
-
-static float region_distance(int a, int b) {
-    float dx = region_vx[a] - region_vx[b];
-    float dy = region_vy[a] - region_vy[b];
-    return sqrtf(dx * dx + dy * dy);
-}
-
+/* ---- Clamp -------------------------------------------------------------- */
 static float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
-/* ---- DNA bubbles -------------------------------------------------------- */
-typedef struct { float x, y, vx, vy, life, kind; int active; } DnaBubble;
-static DnaBubble bubbles[48];
-
-static void bubble_spawn(float x, float y, int kind) {
-    for (int i = 0; i < 48; i++) {
-        if (!bubbles[i].active) {
-            bubbles[i].active = 1;
-            bubbles[i].x = x; bubbles[i].y = y;
-            bubbles[i].vx = (float)((rand() % 200) - 100) * 0.25f;
-            bubbles[i].vy = (float)((rand() % 100) - 50) * 0.15f - 0.8f;
-            bubbles[i].life = 5.0f; bubbles[i].kind = (float)kind;
-            return;
-        }
-    }
-}
-static void bubble_update(float dt) {
-    for (int i = 0; i < 48; i++) {
-        if (!bubbles[i].active) continue;
-        bubbles[i].life -= dt;
-        if (bubbles[i].life <= 0) { bubbles[i].active = 0; continue; }
-        bubbles[i].x += bubbles[i].vx * dt;
-        bubbles[i].y += bubbles[i].vy * dt;
-        bubbles[i].vy += 0.4f * dt;
+/* ---- Spring-based scrolling with inertia and rebound -------------------- */
+static void scroll_update(float dt) {
+    float max_scroll = 0;
+    if (fabsf(app_scroll_vel) > 0.5f || fabsf(app_scroll) > 0.5f) {
+        app_scroll += app_scroll_vel * dt;
+        app_scroll_vel *= powf(0.15f, dt);
+        if (app_scroll < 0) { app_scroll_vel += (0 - app_scroll) * 12.0f * dt; app_scroll = clampf(app_scroll, -8, 0); }
+        if (app_scroll > max_scroll) { app_scroll_vel += (max_scroll - app_scroll) * 12.0f * dt; app_scroll = clampf(app_scroll, max_scroll - 8, max_scroll + 8); }
     }
 }
 
-/* ---- Game state --------------------------------------------------------- */
+/* ---- Simulated ping ----------------------------------------------------- */
+static void ping_update(float dt) {
+    app_ping_time += dt;
+    float target = 30 + 45 * sinf(app_ping_time * 0.9f) + 10 * sinf(app_ping_time * 3.1f);
+    target = clampf(target, 15, 140);
+    app_ping_target = app_ping_target + (target - app_ping_target) * clampf(dt * 2.0f, 0, 1);
+    app_ping = app_ping + (app_ping_target - app_ping) * clampf(dt * 6.0f, 0, 1);
+}
+
+static const char *ping_rating(float ms) {
+    if (ms < 40) return "Excellent";
+    if (ms < 70) return "Good";
+    if (ms < 100) return "Poor";
+    return "Best";
+}
+
+/* ---- Simulated internet speed ------------------------------------------- */
+static void speed_update(float dt) {
+    app_speed_time += dt;
+    float target = 40 + 50 * sinf(app_speed_time * 1.3f) + 25 * sinf(app_speed_time * 0.4f);
+    target = clampf(target, 10, 150);
+    app_speed_target = app_speed_target + (target - app_speed_target) * clampf(dt * 1.5f, 0, 1);
+    app_speed = app_speed + (app_speed_target - app_speed) * clampf(dt * 4.0f, 0, 1);
+
+    if (app_chart_n < 120) app_chart_n++;
+    for (int i = app_chart_n - 1; i > 0; i--) app_chart[i] = app_chart[i - 1];
+    app_chart[0] = app_speed;
+}
+
+/* ---- Reset -------------------------------------------------------------- */
 static void app_reset(void) {
-    game_screen = SCR_MAP;
-    game_speed = SPEED_NORMAL;
-    game_paused = 0;
-    game_running = 1;
-    game_won = 0; game_lost = 0;
-    game_day = 1; game_month = 1; game_year = 2025;
-    game_time_acc = 0;
-    game_dna = 0;
-    game_infected = 1; game_dead = 0; game_cure = 0;
-    game_infectivity = 0.4f; game_severity = 0.05f; game_lethality = 0.01f;
-    for (int i = 0; i < REG_REGIONS; i++) {
-        game_region_infected[i] = 0;
-        game_region_pop[i] = region_pop_millions[i] * 1000000;
-        game_region_infection[i] = 0;
-        game_region_border_closed[i] = 0;
-        game_region_discovered[i] = 0;
-    }
-    for (int i = 0; i < 16; i++) { game_symptom_owned[i] = 0; }
-    game_selected_symptom = -1;
-    game_bg_mode = 0;
-    game_privacy_mode = 0;
-    game_phone_temp = 36.5f;
-    game_phone_battery = 100.0f;
-    game_bg_anim = 0;
-    region_init_positions();
-    game_region_infected[REG_NORTH_AMERICA] = 1;
-    game_region_infection[REG_NORTH_AMERICA] = 0.001f;
-    game_region_discovered[REG_NORTH_AMERICA] = 0;
-    for (int i = 0; i < 48; i++) bubbles[i].active = 0;
+    app_tab = 0;
+    app_scroll = 0; app_scroll_vel = 0; app_down_y = 0; app_down_scroll = 0; app_scrolling = 0;
+    app_ping = 45; app_ping_target = 45; app_ping_time = 0;
+    app_speed = 60; app_speed_target = 60; app_speed_time = 0;
+    app_chart_n = 0;
+    for (int i = 0; i < 120; i++) app_chart[i] = 60;
 }
 
-static void game_update_stats(void) {
-    game_infectivity = 0.4f; game_severity = 0.05f; game_lethality = 0.01f;
-    for (int i = 0; i < 16; i++) {
-        if (!game_symptom_owned[i]) continue;
-        static const float inf[16] = {0.04f,0.06f,0.03f,0.0f,0.02f,-0.02f,0.0f,-0.05f,0.01f,0.02f,0.0f,-0.02f,0.0f,-0.01f,-0.01f,0.0f};
-        static const float sev[16] = {0.02f,0.04f,0.02f,0.01f,0.03f,0.05f,0.0f,0.10f,0.01f,0.03f,0.0f,0.05f,0.02f,0.02f,0.01f,0.04f};
-        static const float let[16] = {0.0f,0.01f,0.0f,0.0f,0.02f,0.04f,0.0f,0.30f,0.0f,0.02f,0.0f,0.04f,0.0f,0.0f,0.0f,0.20f};
-        game_infectivity += inf[i]; game_severity += sev[i]; game_lethality += let[i];
-    }
-    game_infectivity = clampf(game_infectivity, 0.01f, 3.0f);
-    game_severity = clampf(game_severity, 0.0f, 1.0f);
-    game_lethality = clampf(game_lethality, 0.0f, 0.95f);
-}
-
-static void game_simulate(float dt) {
-    if (!game_running || game_paused) return;
-    if (game_speed == SPEED_PAUSED) return;
-    float mult = (game_speed == SPEED_NORMAL) ? 1.0f : (game_speed == SPEED_FAST) ? 2.5f : 6.0f;
-    game_time_acc += dt * mult;
-    while (game_time_acc >= 1.0f) {
-        game_time_acc -= 1.0f;
-        game_day++;
-        if (game_day > 30) { game_day = 1; game_month++; if (game_month > 12) { game_month = 1; game_year++; } }
-        game_dna += 0.5f;
-        game_cure += 0.10f * (1.0f + game_severity) * mult;
-        if (game_cure > 100.0f) game_cure = 100.0f;
-
-        /* Random DNA bubbles in infected regions. */
-        if ((int)(game_day * 30.0f) % 7 == 0) {
-            int ri = (int)(game_day * 7.0f) % REG_REGIONS;
-            if (game_region_infected[ri] && !game_region_border_closed[ri])
-                bubble_spawn(region_vx[ri], region_vy[ri], 1);
-        }
-
-        for (int i = 0; i < REG_REGIONS; i++) {
-            if (game_region_border_closed[i]) continue;
-            for (int j = 0; j < REG_REGIONS; j++) {
-                if (i == j || !region_connections[i][j]) continue;
-                if (game_region_infection[j] <= 0) continue;
-                float dist = region_distance(i, j);
-                float route_mult = game_region_border_closed[j] ? 0.15f : 1.0f;
-                float chance = game_region_infection[j] * game_infectivity * 0.06f * mult * route_mult / (1.0f + dist * 0.0015f);
-                game_region_infection[i] += chance;
-            }
-            game_region_infection[i] += game_region_infection[i] * game_infectivity * 0.08f * mult;
-            if (game_region_infection[i] > 1.0f) game_region_infection[i] = 1.0f;
-            if (game_region_infection[i] >= 0.001f) game_region_infected[i] = 1;
-        }
-
-        for (int i = 0; i < REG_REGIONS; i++) {
-            if (!game_region_discovered[i] && game_region_infection[i] > 0.02f)
-                game_region_discovered[i] = 1;
-            if (game_region_discovered[i] && !game_region_border_closed[i] && game_severity > 0.3f && game_day % 4 == 0)
-                game_region_border_closed[i] = 1;
-        }
-
-        float new_dead = 0;
-        for (int i = 0; i < REG_REGIONS; i++)
-            new_dead += game_region_infection[i] * game_region_pop[i] * game_lethality * 0.0008f * mult;
-        game_dead += new_dead;
-        if (game_dead < 0) game_dead = 0;
-
-        game_infected = 0;
-        for (int i = 0; i < REG_REGIONS; i++)
-            game_infected += game_region_infection[i] * game_region_pop[i];
-
-        int all_infected = 1;
-        for (int i = 0; i < REG_REGIONS; i++) {
-            if (game_region_infection[i] < 0.01f) { all_infected = 0; break; }
-        }
-        if (all_infected && game_dead > game_infected * 0.6f) { game_won = 1; game_running = 0; game_screen = SCR_GAME_OVER; }
-        if (game_cure >= 100.0f) { game_lost = 1; game_running = 0; game_screen = SCR_GAME_OVER; }
-    }
-}
-
+/* ---- Update ------------------------------------------------------------- */
 static void app_update(void) {
     float step = (float)fminf(dt, 0.05);
-    game_simulate(step);
-    game_update_stats();
-    bubble_update(step);
-
-    /* Background mode animation and simulated readings. */
-    if (game_bg_mode) {
-        game_bg_anim += step;
-        if (game_bg_anim >= 1.0f) {
-            game_bg_anim = 0;
-            game_phone_temp = 35.0f + (float)(rand() % 100) / 20.0f; /* 35..40 */
-            game_phone_battery -= 0.5f;
-            if (game_phone_battery < 0) game_phone_battery = 0;
-        }
-    }
+    scroll_update(step);
+    ping_update(step);
+    speed_update(step);
 }
 
 /* ---- Touch -------------------------------------------------------------- */
-static int plague_hit_rect(float x, float y, float rx, float ry, float rw, float rh) {
-    return x >= rx && x < rx + rw && y >= ry && y < ry + rh;
-}
-static int plague_hit_circle(float x, float y, float cx, float cy, float r) {
-    float dx = x - cx, dy = y - cy;
-    return dx * dx + dy * dy <= r * r;
-}
-
 static void app_touch(float px, float py, int action, int id) { (void)id;
     float x = to_vx(px), y = to_vy(py);
     float w = vw, h = vh;
 
-    if (action == 1) {
-        if (game_screen == SCR_MAP) {
-            /* Top bar time controls. */
-            if (plague_hit_rect(x, y, 40, 24, 100, 40)) game_speed = SPEED_PAUSED;
-            else if (plague_hit_rect(x, y, 160, 24, 140, 40)) game_speed = SPEED_NORMAL;
-            else if (plague_hit_rect(x, y, 320, 24, 140, 40)) game_speed = SPEED_FAST;
-            else if (plague_hit_rect(x, y, 480, 24, 140, 40)) game_speed = SPEED_ULTRA;
-
-            /* Region taps: give DNA. */
-            for (int i = 0; i < REG_REGIONS; i++) {
-                if (plague_hit_circle(x, y, region_vx[i], region_vy[i], region_vr[i])) {
-                    if (game_region_infected[i]) game_dna += 2.0f;
-                    break;
-                }
-            }
-
-            /* Disease button bottom left. */
-            if (plague_hit_rect(x, y, 40, h - 120, 180, 80)) { game_screen = SCR_DISEASE; }
-            /* Background button bottom right. */
-            if (plague_hit_rect(x, y, w - 240, h - 120, 180, 80)) { game_screen = SCR_BACKGROUND; }
-        } else if (game_screen == SCR_DISEASE) {
-            /* Back button. */
-            if (plague_hit_rect(x, y, 40, h - 90, 160, 50)) { game_screen = SCR_MAP; }
-        } else if (game_screen == SCR_GAME_OVER) {
-            if (plague_hit_rect(x, y, w * 0.25f, h * 0.72f, w * 0.5f, 80)) { app_reset(); }
-        } else if (game_screen == SCR_BACKGROUND) {
-            /* Background mode toggle. */
-            if (plague_hit_rect(x, y, w * 0.25f, h * 0.42f, w * 0.5f, 60)) {
-                game_bg_mode = !game_bg_mode;
-            }
-            /* Privacy mode toggle (game simulation only). */
-            if (plague_hit_rect(x, y, w * 0.25f, h * 0.54f, w * 0.5f, 60)) {
-                game_privacy_mode = !game_privacy_mode;
-            }
-            /* Back. */
-            if (plague_hit_rect(x, y, 40, h - 90, 160, 50)) { game_screen = SCR_MAP; }
+    if (action == 0) {
+        app_down_y = y; app_down_scroll = app_scroll; app_scrolling = 0;
+    } else if (action == 2) {
+        float dy = y - app_down_y;
+        if (fabsf(dy) > 6) { app_scrolling = 1; app_scroll = clampf(app_down_scroll - dy, -200, 200); app_scroll_vel = -dy * 2.0f; }
+    } else if (action == 1) {
+        /* Tab bar at bottom: tap to switch tabs. */
+        float barY = h - 110;
+        if (y >= barY) {
+            float tw = 400, tx0 = (w - 2 * tw) * 0.5f;
+            if (x >= tx0 && x < tx0 + tw) app_tab = TAB_PING;
+            else if (x >= tx0 + tw && x < tx0 + 2 * tw) app_tab = TAB_SPEED;
         }
+        if (!app_scrolling && fabsf(y - app_down_y) < 6) {
+            /* Tap on content: no interactive elements. */
+        }
+        app_scrolling = 0;
     }
 }
 
-static int app_back(void) {
-    if (game_screen == SCR_DISEASE) { game_screen = SCR_MAP; return 1; }
-    if (game_screen == SCR_BACKGROUND) { game_screen = SCR_MAP; return 1; }
-    if (game_screen == SCR_MAP && game_running) { game_paused = !game_paused; return 1; }
-    return 0;
-}
+static int app_back(void) { return 0; }
 
-/* ---- Drawing ------------------------------------------------------------ */
-static void draw_top_bar(float w) {
-    app_rect(0, 0, w, 70, 0, app_panel());
-    const char *speeds[] = { "ПАУЗА", "1x", "2x", "3x" };
-    float bx[] = { 40, 160, 320, 480 };
+/* ---- Draw: Ping tab ----------------------------------------------------- */
+static void draw_ping(float w, float h) {
+    app_rect(0, 0, w, h, 0, app_surface());
+    app_rect(0, 0, w, 100, 0, app_panel());
+    app_center(w * 0.5f, 50, "Ping", 0.7f, app_fg());
+
+    float cx = w * 0.5f;
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%.0f ms", app_ping);
+    app_center(cx, h * 0.38f, buf, 1.8f, app_primary());
+    app_center(cx, h * 0.52f, ping_rating(app_ping), 0.55f, app_muted());
+
+    /* Rating chips. */
+    const char *ratings[] = { "Good", "Poor", "Excellent", "Best" };
+    float rw = 260, rh = 70;
+    float rx = cx - rw * 0.5f;
+    float ry = h * 0.64f;
+    int level = (int)(app_ping / 25.0f);
+    if (level < 0) level = 0;
+    if (level > 3) level = 3;
     for (int i = 0; i < 4; i++) {
-        int active = (game_speed == i);
-        app_rect(bx[i], 24, 100, 40, 12, active ? app_primary() : app_card());
-        app_center(bx[i] + 50, 44, speeds[i], 0.45f, active ? app_onprimary() : app_fg());
+        float bx = rx + i * (rw + 30);
+        int on = (i == level);
+        app_rect(bx, ry, rw, rh, 16, on ? app_primary() : app_card());
+        app_center(bx + rw * 0.5f, ry + rh * 0.5f + 8, ratings[i], 0.5f, on ? app_onprimary() : app_fg());
     }
-    char date[32];
-    snprintf(date, sizeof(date), "%02d.%02d.%d", game_day, game_month, game_year);
-    app_center(w * 0.5f, 44, date, 0.55f, app_fg());
-    char dna[32];
-    snprintf(dna, sizeof(dna), "DNA: %d", (int)game_dna);
-    app_text(w - 260, 44, dna, 0.5f, app_dna_color());
 }
 
-static void draw_map(float w, float h) {
-    app_rect(0, 70, w, h - 70 - 130, 0, app_surface());
-
-    /* Travel routes. */
-    for (int i = 0; i < REG_REGIONS; i++) {
-        for (int j = i + 1; j < REG_REGIONS; j++) {
-            if (!region_connections[i][j]) continue;
-            int closed = game_region_border_closed[i] || game_region_border_closed[j];
-            uint32_t col = closed ? app_gray(90) : app_mix(app_gray(70), app_infect(), clampf((game_region_infection[i]+game_region_infection[j])*2.0f, 0, 1));
-            app_line(region_vx[i], region_vy[i], region_vx[j], region_vy[j], 2, col);
-        }
-    }
-
-    /* Regions. */
-    for (int i = 0; i < REG_REGIONS; i++) {
-        float inf = game_region_infection[i];
-        uint32_t col = app_mix(app_gray(100), app_infect(), clampf(inf * 4.0f, 0, 1));
-        float r = region_vr[i] * (0.7f + 0.5f * inf);
-        app_circle(region_vx[i], region_vy[i], r, col);
-        app_center(region_vx[i], region_vy[i] + r + 16, region_names[i], 0.38f, app_fg());
-        if (game_region_border_closed[i]) {
-            app_line(region_vx[i] - r * 0.7f, region_vy[i] - r * 0.7f, region_vx[i] + r * 0.7f, region_vy[i] + r * 0.7f, 5, 0xffff0000u);
-        }
-    }
-
-    /* DNA bubbles. */
-    for (int i = 0; i < 48; i++) {
-        if (!bubbles[i].active) continue;
-        uint32_t col = (bubbles[i].kind == 0) ? app_infect() : app_dna_color();
-        app_circle(bubbles[i].x, bubbles[i].y, 20 * (0.4f + 0.6f * bubbles[i].life / 5.0f), col);
-    }
-
-    /* Bottom HUD. */
-    app_rect(0, h - 130, w, 130, 0, app_panel());
-    app_rect(40, h - 110, 220, 50, 12, app_primary());
-    app_center(150, h - 85, "Болезнь", 0.55f, app_onprimary());
-    app_rect(w - 240, h - 110, 220, 50, 12, app_card());
-    app_center(w - 130, h - 85, "Фон", 0.55f, app_fg());
-    char inf[96];
-    snprintf(inf, sizeof(inf), "Заражено: %.0f млн   Мёртвых: %.0f млн", game_infected / 1e6f, game_dead / 1e6f);
-    app_center(w * 0.5f, h - 85, inf, 0.5f, app_fg());
-    char cure[48];
-    snprintf(cure, sizeof(cure), "Лекарство: %.0f%%", game_cure);
-    app_text(w - 320, h - 85, cure, 0.5f, app_cure_color());
-
-    const char *sp = (game_speed == SPEED_PAUSED) ? "⏸" : (game_speed == SPEED_NORMAL) ? "1x" : (game_speed == SPEED_FAST) ? "2x" : "3x";
-    app_text(w - 140, h - 112, sp, 0.55f, app_fg());
-}
-
-static void draw_disease(float w, float h) {
+/* ---- Draw: Speed tab ---------------------------------------------------- */
+static void draw_speed(float w, float h) {
     app_rect(0, 0, w, h, 0, app_surface());
-    app_rect(0, 0, w, 70, 0, app_panel());
-    app_center(w * 0.5f, 38, "БОЛЕЗНЬ", 0.6f, app_primary());
+    app_rect(0, 0, w, 100, 0, app_panel());
+    app_center(w * 0.5f, 50, "Internet Speed", 0.7f, app_fg());
 
-    float px = 60, py = 120, pw = w - 120, ph = h - 220;
-    app_rect(px, py, pw, ph, 16, app_panel());
-    app_text(px + 24, py + 24, "Характеристики патогена", 0.55f, app_fg());
-    char buf[64];
-    snprintf(buf, sizeof(buf), "Заразность: %.2f", game_infectivity);
-    app_text(px + 24, py + 64, buf, 0.5f, app_infect());
-    snprintf(buf, sizeof(buf), "Тяжесть: %.2f", game_severity);
-    app_text(px + 24, py + 104, buf, 0.5f, app_warn_color());
-    snprintf(buf, sizeof(buf), "Летальность: %.2f", game_lethality);
-    app_text(px + 24, py + 144, buf, 0.5f, game_lethality > 0.5f ? app_infect() : app_fg());
-    snprintf(buf, sizeof(buf), "ДНК: %d", (int)game_dna);
-    app_text(px + 24, py + 184, buf, 0.55f, app_dna_color());
+    float cx = w * 0.5f;
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%.0f", app_speed);
+    app_center(cx, h * 0.34f, buf, 1.8f, app_primary());
+    app_center(cx, h * 0.44f, "Mbps", 0.5f, app_muted());
 
-    app_rect(60, h - 80, 160, 50, 12, app_mix(app_primary(), app_gray(60), 0.5f));
-    app_center(140, h - 55, "Назад", 0.55f, app_onprimary());
-}
-
-static void draw_background(float w, float h) {
-    app_rect(0, 0, w, h, 0, app_surface());
-    app_rect(0, 0, w, 70, 0, app_panel());
-    app_center(w * 0.5f, 38, "ФОНОВЫЙ РЕЖИМ", 0.6f, app_primary());
-
-    /* Info text - this is a game simulation, not real system access. */
-    app_text(60, 120, "Это часть игры. Приложение не читает реальные", 0.42f, app_muted());
-    app_text(60, 145, "данные телефона и не защищает в интернете.", 0.42f, app_muted());
-
-    /* Background mode toggle. */
-    app_rect(w * 0.25f, h * 0.42f, w * 0.5f, 60, 16, game_bg_mode ? app_primary() : app_card());
-    app_center(w * 0.5f, h * 0.42f + 30, game_bg_mode ? "Фон: ВКЛЮЧЕН" : "Фон: ВЫКЛЮЧЕН", 0.55f, app_onprimary());
-
-    /* Privacy mode toggle (simulated). */
-    app_rect(w * 0.25f, h * 0.54f, w * 0.5f, 60, 16, game_privacy_mode ? app_primary() : app_card());
-    app_center(w * 0.5f, h * 0.54f + 30, game_privacy_mode ? "Приватность: ВКЛ" : "Приватность: ВЫКЛ", 0.55f, app_onprimary());
-
-    /* Simulated readings panel. */
-    float px = 60, py = h * 0.68f, pw = w - 120, ph = h * 0.22f;
-    app_rect(px, py, pw, ph, 16, app_panel());
-    app_text(px + 24, py + 24, "Показания телефона (симуляция игры)", 0.5f, app_fg());
-    char buf[128];
-    snprintf(buf, sizeof(buf), "Температура: %.1f C", game_phone_temp);
-    app_text(px + 24, py + 64, buf, 0.5f, game_phone_temp > 38.0f ? app_infect() : app_fg());
-    snprintf(buf, sizeof(buf), "Заряд: %.0f%%", game_phone_battery);
-    app_text(px + 24, py + 104, buf, 0.5f, game_phone_battery < 20.0f ? app_infect() : app_fg());
-    snprintf(buf, sizeof(buf), "Приватность в сети: игра не меняет это.");
-    app_text(px + 24, py + 144, buf, 0.42f, app_muted());
-
-    app_rect(60, h - 80, 160, 50, 12, app_mix(app_primary(), app_gray(60), 0.5f));
-    app_center(140, h - 55, "Назад", 0.55f, app_onprimary());
-}
-
-static void draw_game_over(float w, float h) {
-    app_rect(0, 0, w, h, 0, app_surface());
-    if (game_won) {
-        app_center(w * 0.5f, h * 0.40f, "ПОБЕДА", 1.4f, app_infect());
-        app_center(w * 0.5f, h * 0.52f, "Весь мир заражён и вымер.", 0.55f, app_fg());
-    } else {
-        app_center(w * 0.5f, h * 0.40f, "ПОРАЖЕНИЕ", 1.2f, app_cure_color());
-        app_center(w * 0.5f, h * 0.52f, "Лекарство разработано до конца.", 0.55f, app_fg());
+    /* Chart area. */
+    float gx = 140, gw = w - 280, gy = h * 0.58f, gh = h * 0.30f;
+    app_rect(gx, gy, gw, gh, 12, app_panel());
+    float minv = 10, maxv = 150;
+    float prevx = 0, prevy = 0;
+    for (int i = 0; i < app_chart_n; i++) {
+        float t = (float)i / (float)(app_chart_n - 1 > 0 ? app_chart_n - 1 : 1);
+        float x = gx + t * gw;
+        float v = clampf(app_chart[i], minv, maxv);
+        float y = gy + gh - (v - minv) / (maxv - minv) * gh;
+        if (i > 0) line(prevx, prevy, x, y, 4, app_primary());
+        prevx = x; prevy = y;
     }
-    app_rect(w * 0.25f, h * 0.70f, w * 0.5f, 80, 20, app_primary());
-    app_center(w * 0.5f, h * 0.70f + 40, "ИГРАТЬ СНОВА", 0.65f, app_onprimary());
+    app_text(140, gy + gh + 30, "Real-time", 0.45f, app_muted());
 }
 
+/* ---- Draw: tab bar ------------------------------------------------------ */
+static void draw_tab_bar(float w, float h) {
+    app_rect(0, h - 110, w, 110, 0, app_panel());
+    const char *labels[] = { "Ping", "Internet Speed" };
+    float tw = 400, tx0 = (w - 2 * tw) * 0.5f;
+    for (int i = 0; i < 2; i++) {
+        float bx = tx0 + i * tw;
+        int active = (i == app_tab);
+        app_rect(bx + 30, h - 90, tw - 60, 60, 20, active ? app_primary() : app_card());
+        app_center(bx + tw * 0.5f, h - 60, labels[i], 0.6f, active ? app_onprimary() : app_fg());
+    }
+}
+
+/* ---- Draw --------------------------------------------------------------- */
 static void app_draw(void) {
     float w = vw, h = vh;
-    if (game_screen == SCR_MAP) {
-        draw_top_bar(w);
-        draw_map(w, h);
-    } else if (game_screen == SCR_DISEASE) {
-        draw_disease(w, h);
-    } else if (game_screen == SCR_BACKGROUND) {
-        draw_background(w, h);
-    } else {
-        draw_game_over(w, h);
-    }
+    if (app_tab == TAB_PING) draw_ping(w, h);
+    else draw_speed(w, h);
+    draw_tab_bar(w, h);
 }
 
 /* ---- Forward declarations for lifecycle --------------------------------- */

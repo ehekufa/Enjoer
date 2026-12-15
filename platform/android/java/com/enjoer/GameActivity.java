@@ -8,7 +8,9 @@ import android.provider.Settings;
 import android.widget.Toast;
 import android.graphics.Color;
 import android.graphics.Rect;
+import android.net.Uri;
 import android.os.Build;
+import android.os.PowerManager;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
 import android.text.Editable;
@@ -41,6 +43,8 @@ public final class GameActivity extends NativeActivity {
     private static final String POST_NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS";
     private static final int REQUEST_NOTIFICATIONS = 4201;
 
+    private static final int REQUEST_BACKGROUND_PERMISSION = 4205;
+
     private EditText chatEditor;
     private boolean syncingFromNative;
     private boolean keyboardWasVisible;
@@ -65,6 +69,25 @@ public final class GameActivity extends NativeActivity {
     }
     private void keyboardHiddenNative() {
         if (nativeReady) try { nativeKeyboardHidden(); } catch (UnsatisfiedLinkError ignored) { }
+    }
+
+
+    /** Asks the user to exempt the app from battery optimizations so it can run in the background. */
+    private void requestBackgroundPermission() {
+        PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        if (pm != null && !pm.isIgnoringBatteryOptimizations(getPackageName())) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                                .setData(Uri.parse("package:" + getPackageName())));
+                    } catch (RuntimeException e) {
+                        Toast.makeText(GameActivity.this, "Background settings unavailable", Toast.LENGTH_LONG).show();
+                    }
+                }
+            });
+        }
     }
 
     private void openSystemSettings(String action) {
@@ -465,6 +488,7 @@ public final class GameActivity extends NativeActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        requestBackgroundPermission();
         allowDisplayCutout();
         enterImmersiveMode();
     }
