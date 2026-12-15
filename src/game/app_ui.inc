@@ -3,7 +3,7 @@
 #include <stdlib.h>
 
 /* ---- Screens ------------------------------------------------------------ */
-enum { SCR_MAP, SCR_DISEASE, SCR_GAME_OVER };
+enum { SCR_MAP, SCR_DISEASE, SCR_GAME_OVER, SCR_BACKGROUND };
 
 /* ---- Game speed --------------------------------------------------------- */
 enum { SPEED_PAUSED, SPEED_NORMAL, SPEED_FAST, SPEED_ULTRA };
@@ -35,6 +35,13 @@ static int game_region_discovered[REG_REGIONS];
 static int game_symptom_owned[16];
 static int game_selected_symptom;
 
+/* ---- Background / privacy panel (game simulation, not real system) ------ */
+static int game_bg_mode;               /* фоновый режим включен/выключен */
+static int game_privacy_mode;          /* панель приватности (игровая симуляция) */
+static float game_phone_temp;          /* симулированная температура телефона */
+static float game_phone_battery;       /* заряд телефона (игра) */
+static int game_bg_anim;
+
 /* Virtual coordinate space is always landscape 1920x1080. */
 static float vw = 1920.0f, vh = 1080.0f;
 
@@ -56,6 +63,7 @@ static uint32_t app_surface(void) { return app_gray(18); }      /* dark backgrou
 static uint32_t app_panel(void) { return app_gray(28); }         /* dark panels */
 static uint32_t app_card(void) { return app_gray(38); }
 static uint32_t app_fg(void) { return app_gray(240); }           /* light text */
+static uint32_t app_muted(void) { return app_gray(150); }
 static uint32_t app_primary(void) { return 0xff6750a4u; }        /* purple */
 static uint32_t app_onprimary(void) { return 0xffffffffu; }
 static uint32_t app_infect(void) { return 0xffff3b30u; }         /* red */
@@ -260,6 +268,11 @@ static void app_reset(void) {
     }
     for (int i = 0; i < 16; i++) { game_symptom_owned[i] = 0; }
     game_selected_symptom = -1;
+    game_bg_mode = 0;
+    game_privacy_mode = 0;
+    game_phone_temp = 36.5f;
+    game_phone_battery = 100.0f;
+    game_bg_anim = 0;
     region_init_positions();
     game_region_infected[REG_NORTH_AMERICA] = 1;
     game_region_infection[REG_NORTH_AMERICA] = 0.001f;
@@ -347,6 +360,17 @@ static void app_update(void) {
     game_simulate(step);
     game_update_stats();
     bubble_update(step);
+
+    /* Background mode animation and simulated readings. */
+    if (game_bg_mode) {
+        game_bg_anim += step;
+        if (game_bg_anim >= 1.0f) {
+            game_bg_anim = 0;
+            game_phone_temp = 35.0f + (float)(rand() % 100) / 20.0f; /* 35..40 */
+            game_phone_battery -= 0.5f;
+            if (game_phone_battery < 0) game_phone_battery = 0;
+        }
+    }
 }
 
 /* ---- Touch -------------------------------------------------------------- */
@@ -380,17 +404,31 @@ static void app_touch(float px, float py, int action, int id) { (void)id;
 
             /* Disease button bottom left. */
             if (plague_hit_rect(x, y, 40, h - 120, 180, 80)) { game_screen = SCR_DISEASE; }
+            /* Background button bottom right. */
+            if (plague_hit_rect(x, y, w - 240, h - 120, 180, 80)) { game_screen = SCR_BACKGROUND; }
         } else if (game_screen == SCR_DISEASE) {
             /* Back button. */
             if (plague_hit_rect(x, y, 40, h - 90, 160, 50)) { game_screen = SCR_MAP; }
         } else if (game_screen == SCR_GAME_OVER) {
             if (plague_hit_rect(x, y, w * 0.25f, h * 0.72f, w * 0.5f, 80)) { app_reset(); }
+        } else if (game_screen == SCR_BACKGROUND) {
+            /* Background mode toggle. */
+            if (plague_hit_rect(x, y, w * 0.25f, h * 0.42f, w * 0.5f, 60)) {
+                game_bg_mode = !game_bg_mode;
+            }
+            /* Privacy mode toggle (game simulation only). */
+            if (plague_hit_rect(x, y, w * 0.25f, h * 0.54f, w * 0.5f, 60)) {
+                game_privacy_mode = !game_privacy_mode;
+            }
+            /* Back. */
+            if (plague_hit_rect(x, y, 40, h - 90, 160, 50)) { game_screen = SCR_MAP; }
         }
     }
 }
 
 static int app_back(void) {
     if (game_screen == SCR_DISEASE) { game_screen = SCR_MAP; return 1; }
+    if (game_screen == SCR_BACKGROUND) { game_screen = SCR_MAP; return 1; }
     if (game_screen == SCR_MAP && game_running) { game_paused = !game_paused; return 1; }
     return 0;
 }
@@ -449,6 +487,8 @@ static void draw_map(float w, float h) {
     app_rect(0, h - 130, w, 130, 0, app_panel());
     app_rect(40, h - 110, 220, 50, 12, app_primary());
     app_center(150, h - 85, "Болезнь", 0.55f, app_onprimary());
+    app_rect(w - 240, h - 110, 220, 50, 12, app_card());
+    app_center(w - 130, h - 85, "Фон", 0.55f, app_fg());
     char inf[96];
     snprintf(inf, sizeof(inf), "Заражено: %.0f млн   Мёртвых: %.0f млн", game_infected / 1e6f, game_dead / 1e6f);
     app_center(w * 0.5f, h - 85, inf, 0.5f, app_fg());
@@ -482,6 +522,39 @@ static void draw_disease(float w, float h) {
     app_center(140, h - 55, "Назад", 0.55f, app_onprimary());
 }
 
+static void draw_background(float w, float h) {
+    app_rect(0, 0, w, h, 0, app_surface());
+    app_rect(0, 0, w, 70, 0, app_panel());
+    app_center(w * 0.5f, 38, "ФОНОВЫЙ РЕЖИМ", 0.6f, app_primary());
+
+    /* Info text - this is a game simulation, not real system access. */
+    app_text(60, 120, "Это часть игры. Приложение не читает реальные", 0.42f, app_muted());
+    app_text(60, 145, "данные телефона и не защищает в интернете.", 0.42f, app_muted());
+
+    /* Background mode toggle. */
+    app_rect(w * 0.25f, h * 0.42f, w * 0.5f, 60, 16, game_bg_mode ? app_primary() : app_card());
+    app_center(w * 0.5f, h * 0.42f + 30, game_bg_mode ? "Фон: ВКЛЮЧЕН" : "Фон: ВЫКЛЮЧЕН", 0.55f, app_onprimary());
+
+    /* Privacy mode toggle (simulated). */
+    app_rect(w * 0.25f, h * 0.54f, w * 0.5f, 60, 16, game_privacy_mode ? app_primary() : app_card());
+    app_center(w * 0.5f, h * 0.54f + 30, game_privacy_mode ? "Приватность: ВКЛ" : "Приватность: ВЫКЛ", 0.55f, app_onprimary());
+
+    /* Simulated readings panel. */
+    float px = 60, py = h * 0.68f, pw = w - 120, ph = h * 0.22f;
+    app_rect(px, py, pw, ph, 16, app_panel());
+    app_text(px + 24, py + 24, "Показания телефона (симуляция игры)", 0.5f, app_fg());
+    char buf[128];
+    snprintf(buf, sizeof(buf), "Температура: %.1f C", game_phone_temp);
+    app_text(px + 24, py + 64, buf, 0.5f, game_phone_temp > 38.0f ? app_infect() : app_fg());
+    snprintf(buf, sizeof(buf), "Заряд: %.0f%%", game_phone_battery);
+    app_text(px + 24, py + 104, buf, 0.5f, game_phone_battery < 20.0f ? app_infect() : app_fg());
+    snprintf(buf, sizeof(buf), "Приватность в сети: игра не меняет это.");
+    app_text(px + 24, py + 144, buf, 0.42f, app_muted());
+
+    app_rect(60, h - 80, 160, 50, 12, app_mix(app_primary(), app_gray(60), 0.5f));
+    app_center(140, h - 55, "Назад", 0.55f, app_onprimary());
+}
+
 static void draw_game_over(float w, float h) {
     app_rect(0, 0, w, h, 0, app_surface());
     if (game_won) {
@@ -502,6 +575,8 @@ static void app_draw(void) {
         draw_map(w, h);
     } else if (game_screen == SCR_DISEASE) {
         draw_disease(w, h);
+    } else if (game_screen == SCR_BACKGROUND) {
+        draw_background(w, h);
     } else {
         draw_game_over(w, h);
     }

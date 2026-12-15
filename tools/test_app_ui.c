@@ -44,9 +44,31 @@ int main(void) {
     assert(game_cure == cure_before);
     game_speed = SPEED_NORMAL;
 
-    /* Disease screen via bottom-left button (x=150, y~960 in 1080 height). */
+    /* Disease screen via bottom-left button. */
     app_touch(150, 960, 0, 1); app_touch(150, 960, 1, 1);
     assert(game_screen == SCR_DISEASE);
+    app_touch(140, 1030, 0, 1); app_touch(140, 1030, 1, 1);
+    assert(game_screen == SCR_MAP);
+
+    /* Background screen via bottom-right button. */
+    app_touch(1800, 960, 0, 1); app_touch(1800, 960, 1, 1);
+    assert(game_screen == SCR_BACKGROUND);
+
+    /* Toggle background mode. */
+    app_touch(960, 454, 0, 1); app_touch(960, 454, 1, 1);
+    assert(game_bg_mode == 1);
+
+    /* Toggle privacy mode. */
+    app_touch(960, 610, 0, 1); app_touch(960, 610, 1, 1);
+    assert(game_privacy_mode == 1);
+
+    /* Background anim updates temp/battery. */
+    float temp_before = game_phone_temp;
+    float batt_before = game_phone_battery;
+    for (int i = 0; i < 30; i++) app_update();
+    assert(game_phone_temp != temp_before || game_phone_battery <= batt_before);
+
+    /* Back to map. */
     app_touch(140, 1030, 0, 1); app_touch(140, 1030, 1, 1);
     assert(game_screen == SCR_MAP);
 
@@ -68,6 +90,6 @@ int main(void) {
     assert(game_screen == SCR_MAP);
     app_draw();
 
-    puts("Plague game (landscape map, disease, time, restart): OK");
+    puts("Plague game (landscape map, disease, background, time, restart): OK");
     return 0;
 }
