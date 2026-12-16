@@ -1,6 +1,10 @@
-/* Drawing for the dark Интернетометр UI (included from app_ui.inc).
- * Layout is a single scrollable page (app_oy = -app_scroll) under a
- * fixed header. All coordinates are virtual 1920x1080 units. */
+/* Drawing for the Интернетометр UI, modelled on the reference screenshot:
+ * navy cards with icon rows, a glowing yellow CTA, coloured result cards
+ * with sparklines, and a two-series chart. Included from app_ui.inc;
+ * coordinates are virtual 1920x1080 units. */
+
+#include "icons.inc"
+#include "app_chart.inc"
 
 static const char *const app_browser =
 #ifdef __ANDROID__
@@ -8,6 +12,12 @@ static const char *const app_browser =
 #else
     "Enjoer 0.1 (ПК)";
 #endif
+
+/* Card with a 1.5px hairline border. */
+static void app_panel(float x, float y, float w, float h, float r) {
+    app_rect(x, y, w, h, r, app_edge());
+    app_rect(x + 1.5f, y + 1.5f, w - 3.0f, h - 3.0f, r - 1.5f, app_card());
+}
 
 static void app_clock(char *buf, size_t n, const char *fmt) {
     time_t t = (time_t)ds_wall_clock();
@@ -23,94 +33,161 @@ static void app_tz(char *buf, size_t n) {
     struct tm *tmv = localtime(&t);
     strcpy(buf, "UTC");
     if (tmv && strftime(z, sizeof z, "%z", tmv) == 5 &&
-        (z[0] == '+' || z[0] == '-')) {
+        (z[0] == '+' || z[0] == '-'))
         snprintf(buf, n, "UTC%c%c:%c%c", z[0], z[1], z[3], z[4]);
-    }
 }
 
-/* ---- Fixed header ----------------------------------------------------- */
+/* ---- Fixed header ------------------------------------------------------ */
 
 static void draw_header(void) {
-    app_rect(0, 0, vw, 110, 0, app_header());
-    app_line(0, 111, vw, 111, 2, app_edge());
-    app_dot(72, 55, 30, app_red());
-    app_center(72, 55, "E", 0.7f, 0xffffffffu);
-    app_text(124, 45, "Интернетометр", 0.72f, app_fg());
-    app_right(1860, 47, "автономное демо", 0.46f, app_faint());
+    float tw, cx;
+    app_rect(0, 0, vw, 118, 0, app_header());
+    app_line(0, 119, vw, 119, 2, app_edge());
+    app_dot(80, 59, 30, app_red());
+    app_center(80, 59, "E", 0.72f, 0xffffffffu);
+    app_text(128, 26, "Интернетометр", 0.74f, app_fg());
+    app_text(128, 74, "Проверьте скорость и качество интернета", 0.44f, app_muted());
+
+    /* Theme toggle: yellow knob follows the active side (moon = dark). */
+    app_rect(app_toggle_x, app_toggle_y, app_toggle_w, app_toggle_h, 22, app_tile());
+    if (app_dark) {
+        cx = app_toggle_x + app_toggle_w - 22.0f;
+        app_dot(cx, app_toggle_y + 22.0f, 18, app_yellow());
+        ic_moon(cx, app_toggle_y + 22.0f, 22, app_on_yellow(), app_yellow());
+        ic_sun(app_toggle_x + 22.0f, app_toggle_y + 22.0f, 17, app_sub());
+    } else {
+        cx = app_toggle_x + 22.0f;
+        app_dot(cx, app_toggle_y + 22.0f, 18, app_yellow());
+        ic_sun(cx, app_toggle_y + 22.0f, 17, app_on_yellow());
+        ic_moon(app_toggle_x + app_toggle_w - 22.0f, app_toggle_y + 22.0f, 19,
+                app_sub(), app_tile());
+    }
+
+    /* Status: green dot + «Автономное демо». */
+    tw = (float)text_ink_width("Автономное демо") * 0.46f * app_scale();
+    app_right(1856, 51, "Автономное демо", 0.46f, app_sub());
+    app_dot(1856.0f - tw - 16.0f, 59, 6, app_ok());
 }
 
-/* ---- Left column: user data ------------------------------------------- */
+/* ---- Left card: user data ---------------------------------------------- */
 
 static void draw_user_data(void) {
     static const char *const labels[4] = {
-        "IPv4-адрес", "Браузер", "Разрешение экрана", "Регион"};
+        "IP-адрес", "Браузер", "Разрешение экрана", "Регион"};
     char res[48];
     const char *vals[4];
+    float ys[4];
     int i;
+
     snprintf(res, sizeof res, "%d×%d, 24 бита", screen_w, screen_h);
     vals[0] = "203.0.113.42";
     vals[1] = app_browser;
     vals[2] = res;
     vals[3] = "не определён";
-    app_text(90, 158, "ДАННЫЕ О ПОЛЬЗОВАТЕЛЕ", 0.5f, app_muted());
+    ys[0] = 232.0f;
+    ys[1] = 348.0f;
+    ys[2] = 464.0f;
+    ys[3] = 580.0f;
+
+    app_panel(64, 146, 580, 564, 22);
+    ic_person(106, 190, 30, app_yellow());
+    app_text(140, 178, "ДАННЫЕ О ПОЛЬЗОВАТЕЛЕ", 0.56f, app_fg());
     for (i = 0; i < 4; i++) {
-        float y = 214.0f + (float)i * 108.0f;
-        app_text(90, y, labels[i], 0.44f, app_faint());
-        app_text(90, y + 36, vals[i], 0.6f, app_fg());
+        float y = ys[i];
+        void (*icon)(float, float, float, uint32_t) =
+            i == 0 ? ic_globe : i == 1 ? ic_android : i == 2 ? ic_monitor : ic_pin;
+        app_rect(88, y, 532, 100, 16, app_tile());
+        app_rect(104, y + 22, 56, 56, 14, app_inset());
+        icon(132, y + 50, 30, app_sub());
+        app_text(180, y + 20, labels[i], 0.44f, app_muted());
+        app_text(180, y + 52, vals[i], 0.62f, app_fg());
+        if (i == 0)
+            ic_copy(588, y + 50, 26, app_faint(), app_tile());
+        else
+            ic_chevron(594, y + 50, 26, app_faint());
     }
 }
 
-/* ---- Right column: speed test ----------------------------------------- */
+/* ---- Right card: speed test -------------------------------------------- */
+
+static void result_card(float x, float y, float w, float h, uint32_t accent,
+                        void (*icon)(float, float, float, uint32_t),
+                        const char *label, const char *value, const char *unit,
+                        const float *hist, int hist_n) {
+    float vwid;
+    app_rect(x, y, w, h, 18, accent);
+    app_rect(x + 2, y + 2, w - 4.0f, h - 4.0f, 16, app_card());
+    app_rect(x + 16, y + 14, 48, 48, 12, app_inset());
+    icon(x + 40, y + 38, 26, accent);
+    app_text(x + 78, y + 24, label, 0.44f, app_sub());
+    app_text(x + 18, y + 62, value, 1.35f, app_fg());
+    vwid = (float)text_ink_width(value) * 1.35f * app_scale();
+    app_text(x + 18 + vwid + 12, y + 80, unit, 0.44f, app_sub());
+    draw_spark(hist, hist_n, x + 18, x + w - 18, y + 100, y + 128, accent);
+}
 
 static void draw_speed_section(void) {
-    static const char *const para[4] = {
-        "Входящее соединение определяет, как быстро открываются сайты",
-        "и скачиваются файлы. Исходящее отвечает за отправку данных",
-        "из устройства в сеть. Нажмите «Измерить», чтобы проверить",
-        "скорость и задержку соединения."};
-    static const char *const clabels[3] = {"Входящее", "Исходящее", "Пинг"};
-    static const char *const cunits[3] = {"Мбит/с", "Мбит/с", "мс"};
-    static const float cxs[3] = {1000.0f, 1290.0f, 1580.0f};
-    const char *cvals[3];
+    static const char *const para[3] = {
+        "Входящее соединение определяет, как быстро открываются сайты и",
+        "скачиваются файлы. Исходящее отвечает за отправку данных из",
+        "устройства в сеть. Нажмите «Измерить», чтобы проверить связь."};
+    const char *btn_label;
+    uint32_t btn_bg, btn_fg, btn_icon_c;
     char b1[32], b2[32], b3[32], sc[48];
     int active = app_phase == PH_PING || app_phase == PH_DOWN || app_phase == PH_UPLOAD;
-    uint32_t btn_bg, btn_fg;
-    const char *btn_label;
-    int i;
+    int i, tw;
+    float textw, group, start, tcx, pill_w;
 
-    app_text(1000, 158, "СКОРОСТЬ ИНТЕРНЕТА", 0.5f, app_muted());
-    for (i = 0; i < 4; i++)
-        app_text(1000, 212.0f + (float)i * 46.0f, para[i], 0.52f, app_gray(152));
+    app_panel(680, 146, 1176, 564, 22);
+    ic_gauge(722, 190, 34, app_yellow());
+    app_text(760, 178, "СКОРОСТЬ ИНТЕРНЕТА", 0.56f, app_fg());
 
-    /* Buttons: yellow when ready, quiet when measuring. */
+    /* Badge «Система онлайн». */
+    tw = text_ink_width("Система онлайн");
+    pill_w = (float)tw * 0.44f * app_scale() + 52.0f;
+    app_rect(1820.0f - pill_w, 172, pill_w, 36, 18, app_ok_bg());
+    app_dot(1820.0f - pill_w + 18.0f, 190, 5, app_ok());
+    app_text(1820.0f - pill_w + 32.0f, 181, "Система онлайн", 0.44f, app_ok());
+
+    for (i = 0; i < 3; i++)
+        app_text(716, 236.0f + (float)i * 38.0f, para[i], 0.52f, app_body());
+
+    /* Glow + CTA button. */
     if (active) {
-        btn_bg = app_card2();
+        btn_bg = app_tile();
         btn_fg = app_sub();
+        btn_icon_c = app_sub();
         btn_label = "Измеряю…";
     } else {
         btn_bg = app_btn_pressed ? app_yellow_off() : app_yellow();
-        btn_fg = app_gray(21);
+        btn_fg = app_on_yellow();
+        btn_icon_c = app_on_yellow();
         btn_label = app_res_valid ? "Измерить снова" : "Измерить";
+        app_rect(app_btn_x - 8, app_btn_y - 8, app_btn_w + 16, app_btn_h + 16,
+                 34, app_glow());
     }
-    app_rect(app_btn_x, app_btn_y, app_btn_w, app_btn_h, 20, btn_bg);
-    app_center(app_btn_x + app_btn_w * 0.5f, app_btn_y + app_btn_h * 0.5f,
-               btn_label, 0.66f, btn_fg);
+    app_rect(app_btn_x, app_btn_y, app_btn_w, app_btn_h, 26, btn_bg);
+    textw = (float)text_ink_width(btn_label) * 0.68f * app_scale();
+    group = 34.0f + 16.0f + textw;
+    start = app_btn_x + app_btn_w * 0.5f - group * 0.5f;
+    tcx = start + 50.0f + textw * 0.5f;
+    ic_gauge(start + 17.0f, app_btn_y + app_btn_h * 0.5f, 30, btn_icon_c);
+    app_center(tcx, app_btn_y + app_btn_h * 0.5f, btn_label, 0.68f, btn_fg);
 
-    /* Phase progress under the button. */
+    /* Phase progress. */
     if (active) {
-        float t = app_phase_t;
-        float frac;
+        float t = app_phase_t, frac;
         if (app_phase == PH_DOWN)
             t += PH_DUR_PING;
         else if (app_phase == PH_UPLOAD)
             t += PH_DUR_PING + PH_DUR_DOWN;
         frac = clampf(t / (PH_DUR_PING + PH_DUR_DOWN + PH_DUR_UP), 0.0f, 1.0f);
-        app_rect(1000, 562, 340, 10, 5, app_card2());
+        app_rect(app_btn_x, 470, app_btn_w, 8, 4, app_inset());
         if (frac > 0.01f)
-            app_rect(1000, 562, 340 * frac, 10, 5, app_yellow());
+            app_rect(app_btn_x, 470, app_btn_w * frac, 8, 4, app_yellow());
     }
 
-    /* Result cards: fill in progressively while the test runs. */
+    /* Result cards with per-metric sparklines. */
     if (app_have_ping)
         snprintf(b1, sizeof b1, "%.0f", app_res_ping);
     else if (app_phase == PH_PING)
@@ -129,78 +206,39 @@ static void draw_speed_section(void) {
         snprintf(b3, sizeof b3, "%.0f", app_up);
     else
         strcpy(b3, "—");
-    cvals[0] = b2; /* Входящее = download */
-    cvals[1] = b3; /* Исходящее = upload  */
-    cvals[2] = b1; /* Пинг                */
-    for (i = 0; i < 3; i++) {
-        app_rect(cxs[i], 612, 250, 160, 16, app_card());
-        app_text(cxs[i] + 18, 628, clabels[i], 0.4f, app_muted());
-        app_center(cxs[i] + 125, 698, cvals[i], 1.15f, app_fg());
-        app_center(cxs[i] + 125, 742, cunits[i], 0.38f, app_faint());
-    }
+    result_card(716, 494, 354, 142, app_green(), ic_down, "Входящее",
+                b2, "Мбит/с", hist_down, hist_down_n);
+    result_card(1090, 494, 354, 142, app_purple(), ic_up, "Исходящее",
+                b3, "Мбит/с", hist_up, hist_up_n);
+    result_card(1464, 494, 354, 142, app_blue(), ic_target, "Пинг",
+                b1, "мс", hist_ping, hist_ping_n);
 
-    /* Verdict: 5-dot score + recommendation (Yandex-style). */
+    /* 5-dot score + recommendation. */
     for (i = 0; i < 5; i++)
-        app_dot(1009.0f + (float)i * 30.0f, 806, 9,
-                (app_res_valid && i < app_score_v) ? app_yellow() : app_edge());
+        app_dot(725.0f + (float)i * 30.0f, 660, 9,
+                (app_res_valid && i < app_score_v) ? app_yellow() : app_inset());
     if (app_res_valid) {
         snprintf(sc, sizeof sc, "Оценка %d из 5", app_score_v);
-        app_text(1160, 799, sc, 0.5f, app_sub());
-        app_text(1000, 848, app_verdict(), 0.55f, app_fg());
+        app_text(878, 651, sc, 0.46f, app_sub());
+        ic_bolt(730, 692, 26, app_yellow());
+        app_text(754, 683, app_verdict(), 0.54f, app_fg());
     } else {
-        app_text(1160, 799, "Скорость не измерена", 0.5f, app_muted());
+        app_text(878, 651, "Скорость не измерена", 0.46f, app_muted());
     }
 }
 
-/* ---- Chart ------------------------------------------------------------- */
-
-static void draw_chart(void) {
-    static const float grid_v[3] = {150.0f, 75.0f, 0.0f};
-    const float px0 = 240, px1 = 1790, py0 = 1012, py1 = 1216;
-    char b[16];
-    int i;
-
-    app_rect(90, 920, 1740, 340, 18, app_header());
-    app_text(130, 954, "ГРАФИК СКОРОСТИ, МБИТ/С", 0.46f, app_muted());
-    for (i = 0; i < 3; i++) {
-        float y = py1 - (grid_v[i] / 150.0f) * (py1 - py0);
-        snprintf(b, sizeof b, "%.0f", grid_v[i]);
-        app_line(px0, y, px1, y, 2, app_gray(38));
-        app_right(222, y - 8, b, 0.36f, app_faint());
-    }
-    app_text(240, 1224, "давнее значение", 0.34f, app_faint());
-    app_right(1790, 1224, "сейчас", 0.34f, app_faint());
-
-    if (app_chart_n == 0) {
-        app_center(1015, 1092, "Нажмите «Измерить», чтобы построить график",
-                   0.5f, app_faint());
-        return;
-    }
-    for (i = 0; i < app_chart_n; i++) {
-        float x = px0 + (float)i * ((px1 - px0) / (float)(CHART_N - 1));
-        float y = py1 - clampf(app_chart[i] / 150.0f, 0.0f, 1.0f) * (py1 - py0);
-        if (i == 0) {
-            app_dot(x, y, 6, app_yellow());
-        } else {
-            float xp = px0 + (float)(i - 1) * ((px1 - px0) / (float)(CHART_N - 1));
-            float yp = py1 - clampf(app_chart[i - 1] / 150.0f, 0.0f, 1.0f) * (py1 - py0);
-            app_line(xp, yp, x, y, 5, app_yellow());
-        }
-    }
-}
-
-/* ---- Technical information --------------------------------------------- */
+/* ---- Technical information ---------------------------------------------- */
 
 static void draw_tech(void) {
     static const char *const labels[10] = {
-        "Приложение", "Дата", "Время", "Часовой пояс", "IPv4-адрес",
+        "Приложение", "Дата", "Время", "Часовой пояс", "IP-адрес",
         "Разрешение экрана", "Скорость входящего", "Скорость исходящего",
         "ID измерения", "JavaScript"};
     char date[32], timebuf[32], tz[32], res[48], dn[48], up[48];
     const char *vals[10];
     int i;
 
-    app_text(90, 1330, "ТЕХНИЧЕСКАЯ ИНФОРМАЦИЯ", 0.5f, app_muted());
+    app_text(64, 1140, "ТЕХНИЧЕСКАЯ ИНФОРМАЦИЯ", 0.5f, app_muted());
     app_clock(date, sizeof date, "%d.%m.%Y");
     app_clock(timebuf, sizeof timebuf, "%H:%M");
     app_tz(tz, sizeof tz);
@@ -224,15 +262,15 @@ static void draw_tech(void) {
     vals[8] = app_id[0] ? app_id : "—";
     vals[9] = "не применимо (нативное приложение)";
     for (i = 0; i < 10; i++) {
-        float y = 1386.0f + (float)i * 64.0f;
-        app_text(90, y, labels[i], 0.46f, app_muted());
-        app_text(640, y, vals[i], 0.46f, app_fg());
+        float y = 1196.0f + (float)i * 62.0f;
+        app_text(64, y, labels[i], 0.46f, app_muted());
+        app_text(610, y, vals[i], 0.46f, app_fg());
     }
-    app_text(90, 2030, "Измерение моделируется локально — данные не покидают устройство.",
+    app_text(64, 1830, "Измерение моделируется локально — данные не покидают устройство.",
              0.44f, app_faint());
 }
 
-/* ---- Entry point -------------------------------------------------------- */
+/* ---- Entry point --------------------------------------------------------- */
 
 static void app_draw(void) {
     app_oy = 0.0f;

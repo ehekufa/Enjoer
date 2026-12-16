@@ -76,6 +76,16 @@ static long ds_wall_clock(void) {
     return 1765600000L;
 }
 
+static int sector_n, ring_n;
+static void sector(float x, float y, float r, float start, float sweep, uint32_t c) {
+    (void)x; (void)y; (void)r; (void)start; (void)sweep; (void)c;
+    sector_n++;
+}
+static void ring(float x, float y, float r, float t, uint32_t c) {
+    (void)x; (void)y; (void)r; (void)t; (void)c;
+    ring_n++;
+}
+
 #include "game/app_ui.inc"
 
 static int has_text(const char *s) {
@@ -103,58 +113,81 @@ static int find_rrect_color(uint32_t c) {
     return 0;
 }
 
-static uint32_t gray(unsigned v) {
-    return 0xff000000u | v | (v << 8) | (v << 16);
-}
-
 int main(void) {
     int i;
     app_reset();
 
     /* --- initial state ------------------------------------------------ */
     if (app_phase != PH_IDLE || app_scroll != 0.0f || app_res_valid != 0 ||
-        app_chart_n != 0) {
+        chart_down_n != 0 || chart_up_n != 0 || hist_down_n != 0 ||
+        hist_up_n != 0 || hist_ping_n != 0) {
         printf("Enjoer interface ... failed: bad initial state\n");
         return 1;
     }
 
     /* --- idle draw: dark theme, yellow CTA ---------------------------- */
     app_draw();
-    if (text_n == 0 || !has_text("Измерить") || !has_text("ДАННЫЕ О ПОЛЬЗОВАТЕЛЕ")) {
+    if (text_n == 0 || !has_text("Измерить") ||
+        !has_text("ДАННЫЕ О ПОЛЬЗОВАТЕЛЕ") ||
+        !has_text("Проверьте скорость и качество интернета")) {
         printf("Enjoer interface ... failed: idle draw misses labels\n");
         return 1;
     }
-    if (!find_rrect_color(0xffffcc00u)) {
+    if (!find_rrect_color(0xffffd60au)) {
         printf("Enjoer interface ... failed: CTA is not Yandex yellow\n");
         return 1;
     }
-    /* Background must be a dark exact grey; text must be soft light grey,
-     * never pure white (pure white on dark "cuts the eyes"). */
-    if (app_bg() != gray(13) || (app_bg() & 0xffu) != ((app_bg() >> 8) & 0xffu) ||
-        (app_bg() & 0xffu) != ((app_bg() >> 16) & 0xffu)) {
-        printf("Enjoer interface ... failed: background not dark exact grey\n");
-        return 1;
+    /* Background must be dark navy (blue-tinted, not neutral grey); text
+     * must be a soft light blue-white, never pure white ("cuts the eyes"). */
+    {
+        uint32_t bg = app_bg();
+        unsigned r = (bg >> 16) & 0xffu, g = (bg >> 8) & 0xffu, b = bg & 0xffu;
+        if (!(r < 40u && g < 48u && b < 72u && b > r)) {
+            printf("Enjoer interface ... failed: background not dark navy\n");
+            return 1;
+        }
     }
     {
         uint32_t fg = app_fg();
-        unsigned r = fg & 0xffu, g = (fg >> 8) & 0xffu, b = (fg >> 16) & 0xffu;
-        if (r != g || g != b || r < 200u || fg == 0xffffffffu) {
-            printf("Enjoer interface ... failed: text colour not soft grey\n");
+        unsigned r = (fg >> 16) & 0xffu, b = fg & 0xffu;
+        if (r < 200u || b < r || fg == 0xffffffffu) {
+            printf("Enjoer interface ... failed: text colour not soft light\n");
+            return 1;
+        }
+    }
+
+    /* --- theme toggle flips to light and back -------------------------- */
+    {
+        uint32_t bg_dark = app_bg();
+        if (!app_hit_toggle(1600, 59) || app_hit_toggle(1000, 59)) {
+            printf("Enjoer interface ... failed: toggle hit-test\n");
+            return 1;
+        }
+        app_touch(1600, 59, 0, 4);
+        app_touch(1600, 59, 1, 4);
+        if (app_dark != 0 || app_bg() == bg_dark) {
+            printf("Enjoer interface ... failed: toggle did not switch theme\n");
+            return 1;
+        }
+        app_touch(1600, 59, 0, 4);
+        app_touch(1600, 59, 1, 4);
+        if (app_dark != 1 || app_bg() != bg_dark) {
+            printf("Enjoer interface ... failed: toggle did not restore dark\n");
             return 1;
         }
     }
 
     /* --- button hit test ---------------------------------------------- */
-    if (!app_hit_button(1100, 480) || app_hit_button(100, 480) ||
-        app_hit_button(1100, 200)) {
+    if (!app_hit_button(900, 400) || app_hit_button(100, 400) ||
+        app_hit_button(900, 200)) {
         printf("Enjoer interface ... failed: button hit-test\n");
         return 1;
     }
 
     /* --- tap CTA: down → move → up starts the test -------------------- */
-    app_touch(1100, 480, 0, 1);
-    app_touch(1102, 482, 2, 1);
-    app_touch(1102, 482, 1, 1);
+    app_touch(900, 400, 0, 1);
+    app_touch(902, 402, 2, 1);
+    app_touch(902, 402, 1, 1);
     if (app_phase != PH_PING) {
         printf("Enjoer interface ... failed: tap did not start test\n");
         return 1;
@@ -179,13 +212,20 @@ int main(void) {
         printf("Enjoer interface ... failed: upload out of range (%.1f)\n", app_res_up);
         return 1;
     }
-    if (app_chart_n <= 0 || app_score_v < 1 || app_score_v > 5 || !app_id[0]) {
+    if (chart_down_n <= 0 || hist_ping_n <= 0 || hist_down_n <= 0 ||
+        app_score_v < 1 || app_score_v > 5 || !app_id[0]) {
         printf("Enjoer interface ... failed: chart/score/id missing\n");
         return 1;
     }
-    for (i = 0; i < app_chart_n; i++) {
-        if (!(app_chart[i] >= 0.0f) || app_chart[i] != app_chart[i]) {
+    for (i = 0; i < chart_down_n; i++) {
+        if (!(chart_down[i] >= 0.0f) || chart_down[i] != chart_down[i]) {
             printf("Enjoer interface ... failed: NaN in chart\n");
+            return 1;
+        }
+    }
+    for (i = 0; i < chart_up_n; i++) {
+        if (!(chart_up[i] >= 0.0f) || chart_up[i] != chart_up[i]) {
+            printf("Enjoer interface ... failed: NaN in upload chart\n");
             return 1;
         }
     }
@@ -201,10 +241,12 @@ int main(void) {
     }
 
     /* --- restart resets chart, then cancel via back ------------------- */
-    app_touch(1100, 480, 0, 1);
-    app_touch(1102, 482, 2, 1);
-    app_touch(1102, 482, 1, 1);
-    if (app_phase != PH_PING || app_chart_n != 0 || app_res_valid != 0) {
+    app_touch(900, 400, 0, 1);
+    app_touch(902, 402, 2, 1);
+    app_touch(902, 402, 1, 1);
+    if (app_phase != PH_PING || chart_down_n != 0 || chart_up_n != 0 ||
+        hist_down_n != 0 || hist_up_n != 0 || hist_ping_n != 0 ||
+        app_res_valid != 0) {
         printf("Enjoer interface ... failed: restart did not reset\n");
         return 1;
     }
@@ -247,12 +289,11 @@ int main(void) {
         return 1;
     }
 
-    /* --- no NaN anywhere after reset ---------------------------------- */
-    for (i = 0; i < app_chart_n; i++) {
-        if (app_chart[i] != app_chart[i]) {
-            printf("Enjoer interface ... failed: NaN after reset\n");
-            return 1;
-        }
+    /* --- reset clears every history ----------------------------------- */
+    if (chart_down_n != 0 || chart_up_n != 0 || hist_down_n != 0 ||
+        hist_up_n != 0 || hist_ping_n != 0) {
+        printf("Enjoer interface ... failed: histories not cleared\n");
+        return 1;
     }
 
     printf("Enjoer interface ... OK\n");

@@ -8,10 +8,12 @@ Settings availability depends on the device.
 
 An offline internet-speed tester implemented in C; the page layout follows
 Yandex's Интернетометр. Android draws the interface with Vulkan; PC uses a
-software renderer. The UI is a single dark page (dark greys, Yandex-yellow
-accent): a header, «Данные о пользователе» and «Скорость интернета» columns,
-result cards for download/upload/ping, a 5-point verdict with a video-quality
-recommendation, a speed chart, and a «Техническая информация» table.
+software renderer. The UI is a single navy-tinted dark page (dark by default,
+with a sun/moon toggle in the header for a light variant): icon rows for
+«Данные о пользователе», a glowing yellow «Измерить» button, coloured result
+cards for download/upload/ping with sparklines, a 5-point verdict with a
+video-quality recommendation, a two-series speed chart with area fills, and
+a «Техническая информация» table.
 
 Tap «Измерить» to run the simulated test (ping → download → upload); values
 fill in live and a verdict appears when it finishes. Tap again to re-test,

@@ -5,15 +5,18 @@
  * Рисование — в ui/app_draw.inc (включается внизу этого файла). */
 
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
+#include "ui/app_theme.inc"
+
 /* ---- Virtual canvas (landscape) -------------------------------------- */
 
 static float vw = 1920.0f, vh = 1080.0f;
-static float app_content_h = 2160.0f; /* scrollable content height */
+static float app_content_h = 1900.0f; /* scrollable content height */
 
 static float to_vx(float px) { return px * vw / screen_w; }
 static float to_vy(float py) { return py * vh / screen_h; }
@@ -24,24 +27,7 @@ static float app_scale(void) {
     return a < b ? a : b;
 }
 
-/* ---- Palette: exact greys + Yandex yellow/red accents ----------------- */
-/* Perfect greys only (test_monochrome: spread < 16 must be exact). */
-
-static uint32_t app_gray(unsigned v) {
-    return 0xff000000u | v | (v << 8) | (v << 16);
-}
-static uint32_t app_bg(void)     { return app_gray(13); }   /* #0d0d0d page  */
-static uint32_t app_header(void) { return app_gray(22); }   /* #161616 bar    */
-static uint32_t app_card(void)   { return app_gray(26); }   /* #1a1a1a cards  */
-static uint32_t app_card2(void)  { return app_gray(38); }   /* #262626 fill   */
-static uint32_t app_edge(void)   { return app_gray(42); }   /* #2a2a2a lines  */
-static uint32_t app_fg(void)     { return app_gray(232); }  /* #e8e8e8 text   */
-static uint32_t app_sub(void)    { return app_gray(168); }  /* #a8a8a8        */
-static uint32_t app_muted(void)  { return app_gray(138); }  /* #8a8a8a        */
-static uint32_t app_faint(void)  { return app_gray(106); }  /* #6a6a6a        */
-static uint32_t app_yellow(void) { return 0xffffcc00u; }    /* Yandex button  */
-static uint32_t app_yellow_off(void) { return 0xffe6b800u; } /* pressed      */
-static uint32_t app_red(void)    { return 0xfffc3f1du; }    /* logo dot       */
+/* Palette lives in ui/app_theme.inc (dark default + light toggle). */
 
 /* ---- Text helpers (y = top of capitals, like geo_text) --------------- */
 
@@ -80,13 +66,25 @@ static void app_dot(float cx, float cy, float r, uint32_t c) {
     circle(to_sx(cx), to_sy(cy + app_oy), r * s, c);
 }
 
+static void app_sector(float cx, float cy, float r, float start, float sweep,
+                       uint32_t c) {
+    float s = app_scale();
+    sector(to_sx(cx), to_sy(cy + app_oy), r * s, start, sweep, c);
+}
+
+static void app_ring(float cx, float cy, float r, float th, uint32_t c) {
+    float s = app_scale();
+    ring(to_sx(cx), to_sy(cy + app_oy), r * s, th * s, c);
+}
+
 /* ---- Test state ------------------------------------------------------ */
 
 enum { PH_IDLE, PH_PING, PH_DOWN, PH_UPLOAD, PH_DONE };
 #define PH_DUR_PING 1.0f
 #define PH_DUR_DOWN 3.0f
 #define PH_DUR_UP   2.5f
-#define CHART_N     120
+#define CHART_N     120 /* big chart samples per series */
+#define HIST_N      48  /* card sparkline samples */
 
 static int app_phase;
 static float app_phase_t;
@@ -99,21 +97,30 @@ static int app_res_valid;
 static int app_score_v;
 static char app_id[40];
 static int app_id_seq;
-static float app_chart[CHART_N];
-static int app_chart_n;
+static float chart_down[CHART_N], chart_up[CHART_N];
+static int chart_down_n, chart_up_n;
+static float hist_down[HIST_N], hist_up[HIST_N], hist_ping[HIST_N];
+static int hist_down_n, hist_up_n, hist_ping_n;
 static float app_sum; /* running average of the active phase */
 static int app_cnt;
 
 static float app_scroll, app_scroll_vel;
 static int app_scrolling;
 static int app_btn_pressed;
+static int app_toggle_pressed;
 static float app_down_y, app_down_scroll;
 
 /* Button geometry (virtual, content space) — shared with touch & draw. */
-static const float app_btn_x = 1000.0f;
-static const float app_btn_y = 428.0f;
-static const float app_btn_w = 340.0f;
-static const float app_btn_h = 112.0f;
+static const float app_btn_x = 716.0f;
+static const float app_btn_y = 356.0f;
+static const float app_btn_w = 372.0f;
+static const float app_btn_h = 96.0f;
+
+/* Header theme toggle (fixed, not scrolled). */
+static const float app_toggle_x = 1548.0f;
+static const float app_toggle_y = 37.0f;
+static const float app_toggle_w = 104.0f;
+static const float app_toggle_h = 44.0f;
 
 static float clampf(float v, float lo, float hi) {
     return v < lo ? lo : (v > hi ? hi : v);
@@ -137,7 +144,8 @@ static void app_reset(void) {
     app_res_valid = 0;
     app_score_v = 0;
     app_id[0] = '\0';
-    app_chart_n = 0;
+    chart_down_n = chart_up_n = 0;
+    hist_down_n = hist_up_n = hist_ping_n = 0;
     app_sum = 0.0f;
     app_cnt = 0;
     app_scroll = 0.0f;
@@ -165,14 +173,14 @@ static void speed_update(float step) {
     app_speed += (app_speed_target - app_speed) * clampf(step * 6.0f, 0.0f, 1.0f);
 }
 
-static void chart_push(float v) {
+static void series_push(float *a, int *n, int cap, float v) {
     if (!(v >= 0.0f) || v > 10000.0f)
         return; /* NaN/insane guard */
-    if (app_chart_n < CHART_N) {
-        app_chart[app_chart_n++] = v;
+    if (*n < cap) {
+        a[(*n)++] = v;
     } else {
-        memmove(app_chart, app_chart + 1, sizeof(float) * (CHART_N - 1));
-        app_chart[CHART_N - 1] = v;
+        memmove(a, a + 1, sizeof(float) * (size_t)(cap - 1));
+        a[cap - 1] = v;
     }
 }
 
@@ -211,7 +219,8 @@ static void app_toggle_test(void) {
     app_have_ping = app_have_down = app_have_up = 0;
     app_res_ping = app_res_down = app_res_up = 0.0f;
     app_up = 0.0f;
-    app_chart_n = 0;
+    chart_down_n = chart_up_n = 0;
+    hist_down_n = hist_up_n = hist_ping_n = 0;
     app_sum = 0.0f;
     app_cnt = 0;
 }
@@ -229,6 +238,7 @@ static void app_update(void) {
         return;
     app_phase_t += step;
     if (app_phase == PH_PING) {
+        series_push(hist_ping, &hist_ping_n, HIST_N, app_ping);
         if (app_phase_t >= PH_DUR_PING) {
             app_res_ping = app_ping;
             app_have_ping = 1;
@@ -241,7 +251,8 @@ static void app_update(void) {
     } else if (app_phase == PH_DOWN) {
         app_sum += app_speed;
         app_cnt++;
-        chart_push(app_speed);
+        series_push(hist_down, &hist_down_n, HIST_N, app_speed);
+        series_push(chart_down, &chart_down_n, CHART_N, app_speed);
         if (app_phase_t >= PH_DUR_DOWN) {
             app_res_down = app_cnt > 0 ? app_sum / (float)app_cnt : app_speed;
             app_have_down = 1;
@@ -257,7 +268,8 @@ static void app_update(void) {
         app_up += (target - app_up) * clampf(step * 4.0f, 0.0f, 1.0f);
         app_sum += app_up;
         app_cnt++;
-        chart_push(app_up);
+        series_push(hist_up, &hist_up_n, HIST_N, app_up);
+        series_push(chart_up, &chart_up_n, CHART_N, app_up);
         if (app_phase_t >= PH_DUR_UP) {
             app_res_up = app_cnt > 0 ? app_sum / (float)app_cnt : app_up;
             app_have_up = 1;
@@ -274,6 +286,11 @@ static int app_hit_button(float vx, float vy) {
            vy >= y0 && vy < y0 + app_btn_h;
 }
 
+static int app_hit_toggle(float vx, float vy) {
+    return vx >= app_toggle_x && vx < app_toggle_x + app_toggle_w &&
+           vy >= app_toggle_y && vy < app_toggle_y + app_toggle_h;
+}
+
 static void app_touch(float px, float py, int action, int id) {
     float x = to_vx(px), y = to_vy(py);
     (void)id;
@@ -282,18 +299,23 @@ static void app_touch(float px, float py, int action, int id) {
         app_down_scroll = app_scroll;
         app_scrolling = 0;
         app_btn_pressed = app_hit_button(x, y);
+        app_toggle_pressed = app_hit_toggle(x, y);
     } else if (action == 2) {
         float dy = y - app_down_y;
         if (fabsf(dy) > 6.0f) {
             app_scrolling = 1;
             app_btn_pressed = 0;
+            app_toggle_pressed = 0;
             app_scroll = clampf(app_down_scroll - dy, -60.0f, app_scroll_max() + 60.0f);
             app_scroll_vel = -dy * 2.0f;
         }
     } else if (action == 1) {
+        if (app_toggle_pressed && !app_scrolling && app_hit_toggle(x, y))
+            app_dark = !app_dark;
         if (app_btn_pressed && !app_scrolling && app_hit_button(x, y))
             app_toggle_test();
         app_btn_pressed = 0;
+        app_toggle_pressed = 0;
         app_scrolling = 0;
     }
 }
