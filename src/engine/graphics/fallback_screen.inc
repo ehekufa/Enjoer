@@ -65,14 +65,30 @@ static int ds_fb_text(DsFbTarget *t, const char *s, float x, float y, float sc, 
             int x0 = (int)floorf(pen + g->bearing_x * sc), y0 = (int)floorf(base - g->bearing_top * sc);
             int w = (int)ceilf(g->width * sc), h = (int)ceilf(g->height * sc);
             for (int dy = 0; dy < h; dy++) {
-                int ay = (int)((g->v0 + (g->v1 - g->v0) * ((float)dy + 0.5f) / (float)h) * (float)ah);
-                if (ay < 0 || ay >= ah)
-                    continue;
+                /* Bilinear 2x2 atlas sample per pixel: soft, Android-like
+                 * glyph edges instead of nearest-neighbour jaggies. */
+                float fy = (g->v0 + (g->v1 - g->v0) * ((float)dy + 0.5f) / (float)h) * (float)ah - 0.5f;
+                int y1 = (int)floorf(fy);
+                float ay = fy - (float)y1;
+                if (y1 < 0) y1 = 0;
+                if (y1 + 1 >= ah) y1 = ah - 2;
+                if (y1 < 0) y1 = 0;
                 for (int dx = 0; dx < w; dx++) {
-                    int ax = (int)((g->u0 + (g->u1 - g->u0) * ((float)dx + 0.5f) / (float)w) * (float)aw);
-                    if (ax < 0 || ax >= aw)
-                        continue;
-                    ds_fb_put(t, x0 + dx, y0 + dy, rgb, atlas[(size_t)ay * (size_t)aw + (size_t)ax]);
+                    float fx = (g->u0 + (g->u1 - g->u0) * ((float)dx + 0.5f) / (float)w) * (float)aw - 0.5f;
+                    int x1 = (int)floorf(fx);
+                    float ax = fx - (float)x1;
+                    unsigned a00, a10, a01, a11;
+                    float af;
+                    if (x1 < 0) x1 = 0;
+                    if (x1 + 1 >= aw) x1 = aw - 2;
+                    if (x1 < 0) x1 = 0;
+                    a00 = atlas[(size_t)y1 * (size_t)aw + (size_t)x1];
+                    a10 = atlas[(size_t)y1 * (size_t)aw + (size_t)x1 + 1];
+                    a01 = atlas[(size_t)(y1 + 1) * (size_t)aw + (size_t)x1];
+                    a11 = atlas[(size_t)(y1 + 1) * (size_t)aw + (size_t)x1 + 1];
+                    af = (float)a00 * (1.0f - ax) * (1.0f - ay) + (float)a10 * ax * (1.0f - ay) +
+                         (float)a01 * (1.0f - ax) * ay + (float)a11 * ax * ay;
+                    ds_fb_put(t, x0 + dx, y0 + dy, rgb, (int)(af + 0.5f));
                 }
             }
         }

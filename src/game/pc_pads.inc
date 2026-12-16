@@ -1,6 +1,7 @@
 /* Read-only UI geometry and test hooks for PC controls and headless runs. */
 
-double game_pc_state(void) { return (double)game_screen; }
+/* The standalone interface owns the only screen; report slot 0 to the harness. */
+double game_pc_state(void) { return 0; }
 
 int game_pc_in_battle(void) { return 0; }
 

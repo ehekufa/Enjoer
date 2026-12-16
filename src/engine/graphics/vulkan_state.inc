@@ -93,6 +93,10 @@ static VkPipeline vk_pipe_replace;
 static VkDescriptorSetLayout vk_desc_layout;
 /* Shared nearest sampler for sprite and SMAA source textures. */
 static VkSampler vk_sampler;
+/* LINEAR sampler for the font atlas only: nearest made scaled text look
+ * harsh/jagged ("резало глаз"), bilinear softens glyph edges like Android's
+ * Canvas text. Pixel-art surfaces keep the nearest sampler. */
+static VkSampler vk_font_sampler;
 
 /* Rendering modes: pixelated nearest output, MSAA, or SMAA. */
 static int vk_render_mode;

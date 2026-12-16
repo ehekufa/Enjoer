@@ -115,7 +115,8 @@ static int ds_vk_new_descriptor_set(VkImageView view, VkSampler sampler, VkDescr
 }
 
 static int ds_vk_upload_image(uint32_t w, uint32_t h, const uint32_t *pixels, VkImage *out_image,
-                              VkDeviceMemory *out_mem, VkImageView *out_view, VkDescriptorSet *out_desc) {
+                              VkDeviceMemory *out_mem, VkImageView *out_view, VkDescriptorSet *out_desc,
+                              VkSampler sampler) {
     *out_image = VK_NULL_HANDLE;
     *out_mem = VK_NULL_HANDLE;
     *out_view = VK_NULL_HANDLE;
@@ -223,7 +224,7 @@ static int ds_vk_upload_image(uint32_t w, uint32_t h, const uint32_t *pixels, Vk
     vi.subresourceRange.layerCount = 1;
     if (!ds_vk_check_result(vkCreateImageView(vk_device, &vi, NULL, out_view), "vkCreateImageView"))
         goto fail;
-    if (!ds_vk_new_descriptor_set(*out_view, vk_sampler, out_desc))
+    if (!ds_vk_new_descriptor_set(*out_view, sampler, out_desc))
         goto fail;
     return 1;
 fail:
@@ -258,7 +259,7 @@ static int ds_vk_upload_font_atlas(void) {
     VkDeviceMemory mem;
     VkImageView view;
     VkDescriptorSet desc;
-    int ok = ds_vk_upload_image((uint32_t)aw, (uint32_t)ah, rgba, imgp, &mem, &view, &desc);
+    int ok = ds_vk_upload_image((uint32_t)aw, (uint32_t)ah, rgba, imgp, &mem, &view, &desc, vk_font_sampler);
     free(rgba);
     if (ok) {
         vk_font_image = img;
@@ -330,7 +331,7 @@ static void ds_vk_process_pending_uploads(void) {
         VkDeviceMemory mem;
         VkImageView view;
         VkDescriptorSet desc;
-        if (ds_vk_upload_image((uint32_t)t->w, (uint32_t)t->h, t->pixels, &img, &mem, &view, &desc)) {
+        if (ds_vk_upload_image((uint32_t)t->w, (uint32_t)t->h, t->pixels, &img, &mem, &view, &desc, vk_sampler)) {
             t->gpu.image = (long long)(intptr_t)img;
             t->gpu.memory = (long long)(intptr_t)mem;
             t->gpu.view = (long long)(intptr_t)view;

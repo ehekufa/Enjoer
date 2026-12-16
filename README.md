@@ -6,22 +6,25 @@ administrator settings. Choose each app and approve permissions in Android.
 Enjoer cannot grant permissions or administrator status to other apps itself.
 Settings availability depends on the device.
 
-An offline Material-style demo implemented in C. Android draws the interface
-with Vulkan; PC uses a software renderer. It follows the supplied Material You
-example with light and dark themes, ripple feedback, scrolling, chips, buttons,
-switches, progress, contacts, undo, dialogs, a text field and an event log.
-Switches, theme changes, dialogs and button feedback animate. Icons are replaced
-with text controls.
+An offline internet-speed tester implemented in C; the page layout follows
+Yandex's Интернетометр. Android draws the interface with Vulkan; PC uses a
+software renderer. The UI is a single dark page (dark greys, Yandex-yellow
+accent): a header, «Данные о пользователе» and «Скорость интернета» columns,
+result cards for download/upload/ping, a 5-point verdict with a video-quality
+recommendation, a speed chart, and a «Техническая информация» table.
 
-Tap and drag to scroll. Tap the theme icon to switch themes; tap a text field
-to open the keyboard. Navigation and notification/autosave switches are demo
-controls only. State is kept in memory and resets on restart. The interface
-uses Roboto and keeps neutral surfaces strictly grayscale.
+Tap «Измерить» to run the simulated test (ping → download → upload); values
+fill in live and a verdict appears when it finishes. Tap again to re-test,
+back cancels a running test, drag anywhere to scroll the page. Measurements
+are simulated locally: no network is used and nothing leaves the device.
+Glyphs are sampled bilinearly (Vulkan LINEAR font sampler, bilinear software
+rasterizer) so scaled text stays soft instead of jagged. The interface uses
+Roboto and keeps neutral surfaces strictly grayscale.
 
 ## Build
 
 - Android: GitHub Actions builds the APK. Vulkan 1.0 is required.
-- Linux test: `python3 tools/build_pc.py --linux --check`.
+- Linux test: `cc -std=gnu99 -O1 -D_POSIX_C_SOURCE=200809L -DCB_PC -Isrc/platform/pc/shim -Isrc -I. src/platform/pc/pc_main.c src/game/game.c src/engine/runtime.c src/game/scene3d/corridor.c -lm -lpthread -o cb4_headless`, then `./cb4_headless --headless --assets <assets-dir> --frames 60 --size 1920x1080`.
 
 The Android package `com.enjoer` installs separately from the old app; old
 local data is not migrated.

@@ -171,6 +171,17 @@ static int ds_vk_init_backend(ANativeWindow *window) {
         ds_vk_shutdown_backend();
         return 0;
     }
+    {
+        /* Font atlas sampler: bilinear magnification/minification so scaled
+         * text reads soft instead of jagged (Android-like smoothness). */
+        VkSamplerCreateInfo fsmi = smi;
+        fsmi.magFilter = VK_FILTER_LINEAR;
+        fsmi.minFilter = VK_FILTER_LINEAR;
+        if (!ds_vk_check_result(vkCreateSampler(vk_device, &fsmi, NULL, &vk_font_sampler), "vkCreateSampler(font)")) {
+            ds_vk_shutdown_backend();
+            return 0;
+        }
+    }
     /* Pick a supported depth-only format, used by the 3D corridor. */
     vk_depth_format = VK_FORMAT_UNDEFINED;
     {
@@ -263,6 +274,9 @@ static void ds_vk_shutdown_backend(void) {
             vkDestroyRenderPass(vk_device, vk_renderpass, NULL);
         vk_renderpass = VK_NULL_HANDLE;
         ds_vk_destroy_smaa_renderpass();
+        if (vk_font_sampler != VK_NULL_HANDLE)
+            vkDestroySampler(vk_device, vk_font_sampler, NULL);
+        vk_font_sampler = VK_NULL_HANDLE;
         if (vk_sampler != VK_NULL_HANDLE)
             vkDestroySampler(vk_device, vk_sampler, NULL);
         vk_sampler = VK_NULL_HANDLE;

@@ -97,7 +97,9 @@ DSFont *ds_font_create(const uint8_t *data, size_t size, int ph) {
     add_cp(f, 0x0401);
     add_cp(f, 0x0451);
 
-    if (!add_utf8(f, "·«»--°±•✓")) {
+    /* «--» and «°±•» are hand-built glyphs. «—×…» cover UI typography
+     * (em dash, multiplication sign, ellipsis) used by the dark tester UI. */
+    if (!add_utf8(f, "·«»--°±•✓—×…")) {
         ds_font_destroy(f);
         return NULL;
     }

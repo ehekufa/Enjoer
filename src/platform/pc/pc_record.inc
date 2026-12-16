@@ -28,6 +28,35 @@ static float pc_edge(float ax, float ay, float bx, float by, float px, float py)
     return (bx - ax) * (py - ay) - (by - ay) * (px - ax);
 }
 
+/* Bilinear coverage for the font atlas (tex == pc_font_tex): smooths scaled
+ * text the way the Vulkan LINEAR font sampler does, so glyphs no longer look
+ * harsh/jagged. Font texels are white with alpha only, so only the coverage
+ * is interpolated. u,v are pixel-center normalized coordinates. */
+static unsigned pc_font_alpha(const uint32_t *tex, int tw, int th, float u, float v) {
+    float fx = u * (float)tw - 0.5f;
+    float fy = v * (float)th - 0.5f;
+    int x0 = (int)floorf(fx), y0 = (int)floorf(fy);
+    float ax = fx - (float)x0, ay = fy - (float)y0;
+    int x1 = x0 + 1, y1 = y0 + 1;
+    unsigned a00, a10, a01, a11;
+    float a;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 < 0) x1 = 0;
+    if (y1 < 0) y1 = 0;
+    if (x0 >= tw) x0 = tw - 1;
+    if (y0 >= th) y0 = th - 1;
+    if (x1 >= tw) x1 = tw - 1;
+    if (y1 >= th) y1 = th - 1;
+    a00 = (tex[(size_t)y0 * (size_t)tw + (size_t)x0] >> 24) & 0xffu;
+    a10 = (tex[(size_t)y0 * (size_t)tw + (size_t)x1] >> 24) & 0xffu;
+    a01 = (tex[(size_t)y1 * (size_t)tw + (size_t)x0] >> 24) & 0xffu;
+    a11 = (tex[(size_t)y1 * (size_t)tw + (size_t)x1] >> 24) & 0xffu;
+    a = (float)a00 * (1.0f - ax) * (1.0f - ay) + (float)a10 * ax * (1.0f - ay) +
+        (float)a01 * (1.0f - ax) * ay + (float)a11 * ax * ay;
+    return (unsigned)(a + 0.5f);
+}
+
 static void pc_tri(int pipeline, const uint32_t *tex, int tw, int th, GeoVert a, GeoVert b, GeoVert c) {
     double area, inv, w0, w1, dw0dx, dw0dy, dw1dx, dw1dy;
     double u0, u1, u2, v0, v1, v2;
@@ -170,15 +199,21 @@ static void pc_tri(int pipeline, const uint32_t *tex, int tw, int th, GeoVert a,
                 sa = (unsigned)(al + 0.5f);
                 sa = (sa * (unsigned)covered + 2u) / 4u;
                 if (pipeline != 0) {
-                    unsigned txi = (unsigned)(uu * (float)tw);
-                    unsigned tyi = (unsigned)(vv * (float)th);
                     uint32_t tc, ta;
-                    if (txi >= (unsigned)tw)
-                        txi = (unsigned)tw - 1;
-                    if (tyi >= (unsigned)th)
-                        tyi = (unsigned)th - 1;
-                    tc = tex[(size_t)tyi * (size_t)tw + txi];
-                    ta = (tc >> 24) & 0xff;
+                    if (tex == pc_font_tex) {
+                        /* Font atlas: bilinear coverage (smooth scaled text). */
+                        ta = pc_font_alpha(tex, tw, th, uu, vv);
+                        tc = 0x00ffffffu;
+                    } else {
+                        unsigned txi = (unsigned)(uu * (float)tw);
+                        unsigned tyi = (unsigned)(vv * (float)th);
+                        if (txi >= (unsigned)tw)
+                            txi = (unsigned)tw - 1;
+                        if (tyi >= (unsigned)th)
+                            tyi = (unsigned)th - 1;
+                        tc = tex[(size_t)tyi * (size_t)tw + txi];
+                        ta = (tc >> 24) & 0xff;
+                    }
                     if (ta == 0) {
                         /* Skip transparent texels. */
                     } else if (pipeline == 1) {
@@ -283,6 +318,7 @@ static int pc_quad_aa(int pipeline, const uint32_t *tex, int tw, int th, GeoVert
         int tx_start = (int)(u_start * (float)tw * 65536.0f);
         int dtx = (int)(du * (float)tw * 65536.0f);
         int white = (col == 0xffffffffu);
+        int font = (tex == pc_font_tex); /* bilinear coverage for smooth text */
         for (y = miny; y <= maxy; y++, v_cur += dv) {
             int tyi = (int)(v_cur * (float)th);
             const uint32_t *trow;
@@ -293,7 +329,7 @@ static int pc_quad_aa(int pipeline, const uint32_t *tex, int tw, int th, GeoVert
             else if (tyi >= th)
                 tyi = th - 1;
             trow = tex + (size_t)tyi * (size_t)tw;
-            if (pipeline == 1 && white) {
+            if (pipeline == 1 && white && !font) {
                 for (x = minx; x <= maxx; x++, txf += dtx) {
                     int txi = txf >> 16;
                     uint32_t tc, ta;
@@ -310,15 +346,22 @@ static int pc_quad_aa(int pipeline, const uint32_t *tex, int tw, int th, GeoVert
                 }
             } else {
                 for (x = minx; x <= maxx; x++, txf += dtx) {
-                    int txi = txf >> 16;
                     uint32_t tc;
                     unsigned ta;
-                    if (txi < 0)
-                        txi = 0;
-                    else if (txi >= tw)
-                        txi = tw - 1;
-                    tc = trow[txi];
-                    ta = (tc >> 24) & 0xffu;
+                    if (font) {
+                        /* Font atlas: bilinear coverage, white texels. */
+                        float fu = (float)txf * (1.0f / 65536.0f) / (float)tw;
+                        ta = pc_font_alpha(tex, tw, th, fu, v_cur);
+                        tc = 0x00ffffffu;
+                    } else {
+                        int txi = txf >> 16;
+                        if (txi < 0)
+                            txi = 0;
+                        else if (txi >= tw)
+                            txi = tw - 1;
+                        tc = trow[txi];
+                        ta = (tc >> 24) & 0xffu;
+                    }
                     if (ta == 0)
                         continue;
                     if (pipeline == 1)
